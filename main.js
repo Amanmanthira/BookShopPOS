@@ -30,7 +30,8 @@ const SCHEMA = [
 `IF OBJECT_ID('ReturnItems','U') IS NULL CREATE TABLE ReturnItems(Id INT IDENTITY PRIMARY KEY, ReturnId INT NOT NULL REFERENCES Returns(Id) ON DELETE CASCADE, ItemId INT NOT NULL REFERENCES Items(Id), ItemName NVARCHAR(100) NOT NULL, Qty INT NOT NULL, UnitPrice DECIMAL(12,2) NOT NULL, RefundTotal DECIMAL(12,2) NOT NULL, Restock BIT NOT NULL DEFAULT 1, Reason NVARCHAR(100) NULL)`,
 `IF OBJECT_ID('SupplierReturns','U') IS NULL CREATE TABLE SupplierReturns(Id INT IDENTITY PRIMARY KEY, ReturnNo NVARCHAR(50) NOT NULL UNIQUE, GrnId INT NULL REFERENCES GRNs(Id), GrnNo NVARCHAR(50) NULL, Supplier NVARCHAR(100) NOT NULL, TotalDebit DECIMAL(12,2) NOT NULL DEFAULT 0, Reason NVARCHAR(250) NULL, Notes NVARCHAR(500) NULL, ReturnedBy NVARCHAR(100) NOT NULL, CreatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME())`,
 `IF OBJECT_ID('SupplierReturnItems','U') IS NULL CREATE TABLE SupplierReturnItems(Id INT IDENTITY PRIMARY KEY, ReturnId INT NOT NULL REFERENCES SupplierReturns(Id) ON DELETE CASCADE, ItemId INT NOT NULL REFERENCES Items(Id), ItemName NVARCHAR(100) NOT NULL, Qty INT NOT NULL, UnitCost DECIMAL(12,2) NOT NULL DEFAULT 0, LineTotal DECIMAL(12,2) NOT NULL DEFAULT 0, BatchNo NVARCHAR(50) NULL, Reason NVARCHAR(100) NULL)`,
-`IF OBJECT_ID('Categories','U') IS NULL CREATE TABLE Categories(Id INT IDENTITY PRIMARY KEY, Name NVARCHAR(50) NOT NULL UNIQUE, Icon NVARCHAR(10) NULL DEFAULT '📦', CreatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME())`
+`IF OBJECT_ID('Categories','U') IS NULL CREATE TABLE Categories(Id INT IDENTITY PRIMARY KEY, Name NVARCHAR(50) NOT NULL UNIQUE, Icon NVARCHAR(10) NULL DEFAULT '📦', CreatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME())`,
+`IF OBJECT_ID('Discounts','U') IS NULL CREATE TABLE Discounts(Id INT IDENTITY PRIMARY KEY, Name NVARCHAR(100) NOT NULL, SeasonTag NVARCHAR(40) NULL DEFAULT 'Seasonal', Icon NVARCHAR(16) NULL DEFAULT '🏷️', DiscountPct DECIMAL(5,2) NOT NULL, Scope NVARCHAR(20) NOT NULL CHECK (Scope IN ('All','Category','Items')), TargetCategories NVARCHAR(MAX) NULL, TargetItemIds NVARCHAR(MAX) NULL, StartDate DATETIME2 NULL, EndDate DATETIME2 NULL, Active BIT NOT NULL DEFAULT 1, Notes NVARCHAR(250) NULL, CreatedBy NVARCHAR(100) NULL, CreatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME(), UpdatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME())`
 ];
 
 const DEFAULT_BOOKSHOP_ITEMS = [
@@ -323,13 +324,17 @@ function hasAccess(ch, session, roles) {
     userPerms = session.permissions.split(',').map(s => s.trim().toLowerCase());
   } else {
     // Default fallback by role
-    if (session.role === M) userPerms = ['pos', 'dashboard', 'items', 'grn', 'reports', 'receipts'];
+    if (session.role === M) userPerms = ['pos', 'dashboard', 'items', 'discounts', 'grn', 'reports', 'receipts'];
     else if (session.role === C) userPerms = ['pos', 'dashboard'];
   }
 
   // Channel to permission mapping
   if (ch.startsWith('sales:')) return userPerms.includes('pos');
   if (ch.startsWith('dashboard:')) return userPerms.includes('dashboard');
+  if (ch.startsWith('discounts:')) {
+    if (ch === 'discounts:active') return userPerms.includes('pos') || userPerms.includes('discounts') || userPerms.includes('items');
+    return userPerms.includes('discounts');
+  }
   if (ch.startsWith('items:') || ch.startsWith('categories:')) {
     if (ch === 'items:list' || ch === 'categories:list') return userPerms.includes('pos') || userPerms.includes('items') || userPerms.includes('grn');
     return userPerms.includes('items');
@@ -712,7 +717,7 @@ async function performDatabaseBackup() {
   let stats = {};
   try {
     const q = () => pool.request();
-    const [users, items, sales, saleItems, settings, payments, grns, grnItems, subCodes, returns, returnItems, suppReturns, suppReturnItems, categories] = await Promise.all([
+    const [users, items, sales, saleItems, settings, payments, grns, grnItems, subCodes, returns, returnItems, suppReturns, suppReturnItems, categories, discounts] = await Promise.all([
       q().query('SELECT Id, Username, FullName, Role, Active, Permissions, PasswordHash FROM Users').then(r => r.recordset).catch(() => []),
       q().query('SELECT * FROM Items').then(r => r.recordset).catch(() => []),
       q().query('SELECT * FROM Sales').then(r => r.recordset).catch(() => []),
@@ -726,13 +731,15 @@ async function performDatabaseBackup() {
       q().query('SELECT * FROM ReturnItems').then(r => r.recordset).catch(() => []),
       q().query('SELECT * FROM SupplierReturns').then(r => r.recordset).catch(() => []),
       q().query('SELECT * FROM SupplierReturnItems').then(r => r.recordset).catch(() => []),
-      q().query('SELECT * FROM Categories').then(r => r.recordset).catch(() => [])
+      q().query('SELECT * FROM Categories').then(r => r.recordset).catch(() => []),
+      q().query('SELECT * FROM Discounts').then(r => r.recordset).catch(() => [])
     ]);
 
     stats = {
       usersCount: users.length,
       itemsCount: items.length,
       categoriesCount: categories.length,
+      discountsCount: discounts.length,
       salesCount: sales.length,
       saleItemsCount: saleItems.length,
       grnCount: grns.length,
@@ -764,7 +771,8 @@ async function performDatabaseBackup() {
         Returns: returns,
         ReturnItems: returnItems,
         SupplierReturns: suppReturns,
-        SupplierReturnItems: suppReturnItems
+        SupplierReturnItems: suppReturnItems,
+        Discounts: discounts || []
       }
     };
 
@@ -1380,6 +1388,122 @@ handle('categories:delete', MA, async ({ id, reassignTo }) => {
 
   await pool.request().input('id', sql.Int, id).query('DELETE FROM Categories WHERE Id=@id');
   return { deleted: true, reassignedItems: itemsCount };
+});
+
+/* ---------- Seasonal & Promotional Discounts ---------- */
+function parseDiscountRow(r) {
+  let cats = [];
+  let itemIds = [];
+  try { cats = r.TargetCategories ? JSON.parse(r.TargetCategories) : []; } catch {}
+  try { itemIds = r.TargetItemIds ? JSON.parse(r.TargetItemIds) : []; } catch {}
+  if (!Array.isArray(cats)) cats = [];
+  if (!Array.isArray(itemIds)) itemIds = [];
+  return {
+    ...r,
+    DiscountPct: +r.DiscountPct,
+    Active: !!r.Active,
+    targetCategories: cats,
+    targetItemIds: itemIds.map(Number).filter(n => !isNaN(n))
+  };
+}
+
+function isDiscountCurrentlyValid(d, now = new Date()) {
+  if (!d.Active) return false;
+  if (d.StartDate && new Date(d.StartDate) > now) return false;
+  if (d.EndDate && new Date(d.EndDate) < now) return false;
+  return true;
+}
+
+handle('discounts:list', MA, async () => {
+  const rows = (await pool.request().query('SELECT * FROM Discounts ORDER BY Active DESC, CreatedAt DESC')).recordset;
+  return rows.map(parseDiscountRow);
+});
+
+handle('discounts:active', ALL, async () => {
+  const rows = (await pool.request().query('SELECT * FROM Discounts WHERE Active = 1 ORDER BY DiscountPct DESC')).recordset;
+  const now = new Date();
+  return rows.map(parseDiscountRow).filter(d => isDiscountCurrentlyValid(d, now));
+});
+
+handle('discounts:save', MA, async ({
+  id, name, seasonTag, icon, discountPct, scope,
+  targetCategories, targetItemIds, startDate, endDate, active, notes
+}) => {
+  const cleanName = (name || '').trim();
+  if (!cleanName) throw new Error('Discount / Campaign name is required');
+  const pct = r2(parseFloat(discountPct));
+  if (!(pct > 0 && pct <= 100)) throw new Error('Discount percentage must be between 0.1% and 100%');
+  if (!['All', 'Category', 'Items'].includes(scope)) throw new Error('Invalid discount scope');
+
+  const cats = Array.isArray(targetCategories) ? targetCategories.filter(Boolean) : [];
+  const itemIds = Array.isArray(targetItemIds) ? targetItemIds.map(Number).filter(n => n > 0) : [];
+
+  if (scope === 'Category' && cats.length === 0) throw new Error('Select at least one category for this discount');
+  if (scope === 'Items' && itemIds.length === 0) throw new Error('Select at least one item for this discount');
+
+  let parsedStart = null;
+  let parsedEnd = null;
+  if (startDate && String(startDate).trim()) {
+    const sStr = String(startDate).trim();
+    parsedStart = sStr.length === 10 ? new Date(sStr + 'T00:00:00') : new Date(sStr);
+    if (isNaN(parsedStart.getTime())) throw new Error('Invalid Start Date');
+  }
+  if (endDate && String(endDate).trim()) {
+    const eStr = String(endDate).trim();
+    parsedEnd = eStr.length === 10 ? new Date(eStr + 'T23:59:59') : new Date(eStr);
+    if (isNaN(parsedEnd.getTime())) throw new Error('Invalid End Date');
+  }
+  if (parsedStart && parsedEnd && parsedEnd < parsedStart) {
+    throw new Error('End Date / Time must be after Start Date / Time');
+  }
+
+  const rq = pool.request()
+    .input('name', sql.NVarChar(100), cleanName)
+    .input('season', sql.NVarChar(40), (seasonTag || 'Seasonal').trim())
+    .input('icon', sql.NVarChar(16), (icon || '🏷️').trim())
+    .input('pct', sql.Decimal(5, 2), pct)
+    .input('scope', sql.NVarChar(20), scope)
+    .input('cats', sql.NVarChar(sql.MAX), scope === 'Category' ? JSON.stringify(cats) : null)
+    .input('items', sql.NVarChar(sql.MAX), scope === 'Items' ? JSON.stringify(itemIds) : null)
+    .input('start', sql.DateTime2, parsedStart)
+    .input('end', sql.DateTime2, parsedEnd)
+    .input('act', sql.Bit, active === false ? 0 : 1)
+    .input('notes', sql.NVarChar(250), (notes || '').trim() || null)
+    .input('by', sql.NVarChar(100), session.fullName || session.username);
+
+  if (id) {
+    rq.input('id', sql.Int, id);
+    await rq.query(`
+      UPDATE Discounts SET
+        Name=@name, SeasonTag=@season, Icon=@icon, DiscountPct=@pct, Scope=@scope,
+        TargetCategories=@cats, TargetItemIds=@items, StartDate=@start, EndDate=@end,
+        Active=@act, Notes=@notes, UpdatedAt=SYSDATETIME()
+      WHERE Id=@id
+    `);
+    return { id, updated: true };
+  } else {
+    const res = await rq.query(`
+      INSERT INTO Discounts(Name, SeasonTag, Icon, DiscountPct, Scope, TargetCategories, TargetItemIds, StartDate, EndDate, Active, Notes, CreatedBy)
+      OUTPUT inserted.Id
+      VALUES(@name, @season, @icon, @pct, @scope, @cats, @items, @start, @end, @act, @notes, @by)
+    `);
+    return { id: res.recordset[0].Id, created: true };
+  }
+});
+
+handle('discounts:toggle', MA, async ({ id, active }) => {
+  if (!id) throw new Error('Discount ID is required');
+  await pool.request()
+    .input('id', sql.Int, id)
+    .input('act', sql.Bit, active ? 1 : 0)
+    .query('UPDATE Discounts SET Active=@act, UpdatedAt=SYSDATETIME() WHERE Id=@id');
+  return { id, active: !!active };
+});
+
+handle('discounts:delete', MA, async ({ id }) => {
+  if (!id) throw new Error('Discount ID is required');
+  await pool.request().input('id', sql.Int, id).query('DELETE FROM Discounts WHERE Id=@id');
+  return { deleted: true };
 });
 
 handle('sales:checkout', ALL, async ({ lines, paid, paymentMethod, billDiscount, splitCash, splitCard }) => {
