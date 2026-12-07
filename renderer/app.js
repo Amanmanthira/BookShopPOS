@@ -3397,14 +3397,19 @@ async function vPos() {
 
     $('#grid').innerHTML = visible.map((i, idx) => {
       const isServ = !!(i.IsService || i.ItemType === 'Service');
+      const batches = Array.isArray(i.batches) ? i.batches : [];
+      const distinctPrices = Array.from(new Set(batches.map(b => +b.SellingPrice))).sort((a, b) => a - b);
+      const hasMultiPrices = distinctPrices.length > 1;
+      const basePrice = batches.length === 1 ? +batches[0].SellingPrice : +i.Price;
       const promo = getItemActiveDiscount(i, activeDiscounts);
-      const promoPrice = promo ? Math.round(i.Price * (1 - promo.pct / 100) * 100) / 100 : i.Price;
+      const promoPrice = promo ? Math.round(basePrice * (1 - promo.pct / 100) * 100) / 100 : basePrice;
       return `
       <div class="item-tile ${!isServ && i.Stock <= 0 ? 'out-of-stock' : ''} ${isNavigatingGrid && idx === selectedTileIndex ? 'active-keyboard-tile' : ''} ${promo ? 'has-promo' : ''}" 
            style="--cat-hue:${hue(i.Category)}" 
            data-id="${i.Id}" 
            data-idx="${idx}">
         ${promo ? `<span class="tile-promo-badge" title="${esc(promo.name)}">${esc(promo.icon)} -${promo.pct}%</span>` : ''}
+        ${hasMultiPrices ? `<span class="tile-multi-batch-badge" title="Multiple stock prices available">📦 ${distinctPrices.length} Prices</span>` : ''}
         <span class="tile-enter-badge">↵ Add</span>
 
         <div class="tile-img-box">
@@ -3425,12 +3430,14 @@ async function vPos() {
           <div class="tile-cat-badge">${catIcon(i.Category)} ${esc(i.Category || 'General')}</div>
         </div>
         <div class="tile-bottom">
-          ${promo ? `
+          ${hasMultiPrices ? `
+            <span class="tile-price" style="font-size:12px;">LKR ${distinctPrices[0].toFixed(0)}–${distinctPrices[distinctPrices.length - 1].toFixed(0)}</span>
+          ` : (promo ? `
             <div class="tile-price-promo-wrap">
               <span class="tile-price promo">${fmt(promoPrice)}</span>
-              <span class="tile-price-old">${fmt(i.Price)}</span>
+              <span class="tile-price-old">${fmt(basePrice)}</span>
             </div>
-          ` : `<span class="tile-price">${fmt(i.Price)}</span>`}
+          ` : `<span class="tile-price">${fmt(basePrice)}</span>`)}
           ${isServ 
             ? `<span class="tile-stock" style="background:rgba(99,102,241,0.12); color:#4f46e5; font-weight:800; border:1px solid rgba(99,102,241,0.25);">⚙️ Service</span>`
             : `<span class="tile-stock ${i.Stock <= 5 ? 'low' : ''}">${t('stock')}: ${i.Stock}</span>`
@@ -3508,7 +3515,7 @@ async function vPos() {
         <div class="cart-line-top">
           <div>
             <div class="cart-line-name">${esc(l.name)}</div>
-            <div class="cart-line-meta">@ LKR ${l.price.toFixed(2)} ${l.isService ? '· <span style="color:#6366f1; font-weight:700;">⚙️ Service</span>' : `· In Stock: ${l.stock}`}</div>
+            <div class="cart-line-meta">@ LKR ${l.price.toFixed(2)} ${l.batchNo ? `· <span style="color:var(--brand); font-weight:700;">📦 ${esc(l.batchNo)}</span>` : ''} ${l.isService ? '· <span style="color:#6366f1; font-weight:700;">⚙️ Service</span>' : `· In Stock: ${l.stock}`}</div>
             ${l.promoName && l.disc > 0 ? `<div class="cart-promo-tag">${esc(l.promoName)} · ${l.disc}% OFF</div>` : ''}
           </div>
           <button type="button" class="cart-line-del" data-rm="${i}" title="Remove item">✕</button>
@@ -3568,25 +3575,43 @@ async function vPos() {
     const it = items.find(i => i.Id === id);
     if (!it) return;
     const isService = !!(it.IsService || it.ItemType === 'Service');
-    const l = cart.find(c => c.id === id);
-    if (!isService && (l ? l.qty : 0) + 1 > it.Stock) return toast(t('notEnough'), 1);
 
-    if (l) {
-      l.qty++;
-    } else {
-      const promo = getItemActiveDiscount(it, activeDiscounts);
-      cart.push({
-        id,
-        name: it.Name,
-        price: +it.Price,
-        qty: 1,
-        disc: promo ? promo.pct : 0,
-        promoName: promo ? `${promo.icon} ${promo.name}` : null,
-        stock: it.Stock,
-        isService: isService
-      });
+    const pushBatchToCart = (chosenBatch) => {
+      const batchId = chosenBatch ? chosenBatch.Id : null;
+      const batchNo = chosenBatch ? chosenBatch.BatchNo : null;
+      const unitPrice = chosenBatch ? +chosenBatch.SellingPrice : +it.Price;
+      const availStock = chosenBatch ? chosenBatch.RemainingQty : it.Stock;
+
+      const l = cart.find(c => c.id === id && (c.batchId || null) === batchId);
+      if (!isService && (l ? l.qty : 0) + 1 > availStock) return toast(t('notEnough'), 1);
+
+      if (l) {
+        l.qty++;
+      } else {
+        const promo = getItemActiveDiscount(it, activeDiscounts);
+        cart.push({
+          id,
+          batchId,
+          batchNo,
+          name: it.Name,
+          price: unitPrice,
+          qty: 1,
+          disc: promo ? promo.pct : 0,
+          promoName: promo ? `${promo.icon} ${promo.name}` : null,
+          stock: availStock,
+          isService: isService
+        });
+      }
+      drawCart(id);
+    };
+
+    const batches = (!isService && Array.isArray(it.batches)) ? it.batches : [];
+    const distinctPrices = new Set(batches.map(b => +b.SellingPrice));
+    if (batches.length > 1 && distinctPrices.size > 1) {
+      showBatchPickerModal(it, batches, pushBatchToCart);
+      return;
     }
-    drawCart(id);
+    pushBatchToCart(batches.length >= 1 ? batches[0] : null);
   };
 
   const togglePrint = () => {
@@ -3681,6 +3706,7 @@ async function vPos() {
       const r = await call('sales:checkout', {
         lines: cart.map(l => ({
           id: l.id,
+          batchId: l.batchId || null,
           qty: l.qty,
           disc: l.disc,
           customPrice: l.customPrice,
@@ -5502,6 +5528,256 @@ async function vBackup() {
 }
 
 /* ==========================================================================
+   POS BATCH PICKER MODAL (When a product has multiple selling prices)
+   ========================================================================== */
+function showBatchPickerModal(item, batches, onPick) {
+  const m = modal(`
+    <div class="modal-header">
+      <div>
+        <h3 class="modal-title">📦 Select Stock Price Batch</h3>
+        <small class="muted"><b>${esc(item.Name)}</b> has ${batches.length} active stock batches with different prices</small>
+      </div>
+      <button class="modal-close-x" data-x>✕</button>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:10px; margin-top:8px;">
+      ${batches.map((b, idx) => `
+        <button type="button" class="batch-pick-card" data-bidx="${idx}">
+          <div style="display:flex; align-items:center; gap:12px;">
+            <span class="batch-pick-num">${idx + 1}</span>
+            <div style="text-align:left;">
+              <div style="font-weight:800; font-size:14.5px; color:var(--text-main);">
+                ${esc(b.BatchNo || 'Stock Batch')}
+              </div>
+              <small class="muted">
+                ${b.Supplier ? `Supplier: ${esc(b.Supplier)} · ` : ''}Cost: ${fmt(b.CostPrice)} · Available: <b style="color:#10b981;">${b.RemainingQty} pcs</b>
+              </small>
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:18px; font-weight:900; color:var(--brand);">${fmt(b.SellingPrice)}</div>
+            <small class="muted">Press ${idx + 1} or Click</small>
+          </div>
+        </button>
+      `).join('')}
+    </div>
+  `);
+
+  const cleanup = () => { document.removeEventListener('keydown', keyHandler); };
+  const closeAndCleanup = () => { cleanup(); m.close(); };
+
+  m.querySelectorAll('[data-x]').forEach(el => el.onclick = closeAndCleanup);
+
+  const pickIdx = (idx) => {
+    const b = batches[idx];
+    if (!b) return;
+    closeAndCleanup();
+    onPick(b);
+  };
+
+  m.querySelectorAll('.batch-pick-card').forEach(btn => {
+    btn.onclick = () => pickIdx(parseInt(btn.dataset.bidx, 10));
+  });
+
+  const keyHandler = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); closeAndCleanup(); return; }
+    const num = parseInt(e.key, 10);
+    if (num >= 1 && num <= batches.length) {
+      e.preventDefault();
+      pickIdx(num - 1);
+    }
+  };
+  document.addEventListener('keydown', keyHandler);
+}
+
+/* ==========================================================================
+   INVENTORY STOCK BATCHES MODAL (Add/Edit different prices & costs per product)
+   ========================================================================== */
+async function showItemBatchesModal(item, onDone) {
+  let batches = await call('batches:list', { itemId: item.Id });
+
+  const m = modal(`
+    <div class="modal-header">
+      <div>
+        <h3 class="modal-title">📦 Stock Batches &amp; Prices — ${esc(item.Name)}</h3>
+        <small class="muted">Add multiple stock lots with different Cost Prices &amp; Selling Prices for this same product</small>
+      </div>
+      <button class="modal-close-x" data-x>✕</button>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:14px; margin-top:8px;">
+      <!-- Add New Stock Batch Form -->
+      <form id="addBatchForm" style="padding:14px; border-radius:12px; background:var(--bg-card-subtle); border:1.5px solid var(--border-card); display:flex; flex-direction:column; gap:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+          <strong style="font-size:13.5px;">➕ Add New Stock Batch (Different Cost / Selling Price)</strong>
+          <small id="batchMarginPreview" class="muted" style="font-weight:700;"></small>
+        </div>
+        <div style="display:grid; grid-template-columns: 1.2fr 0.8fr 1fr 1fr 1fr; gap:8px;">
+          <div>
+            <label class="form-label" style="font-size:11px; font-weight:700;">Batch / Lot #</label>
+            <input id="bBatchNo" type="text" placeholder="Auto (e.g. BCH-02)">
+          </div>
+          <div>
+            <label class="form-label" style="font-size:11px; font-weight:700;">Qty *</label>
+            <input id="bQty" type="number" min="1" required value="10">
+          </div>
+          <div>
+            <label class="form-label" style="font-size:11px; font-weight:700;">Cost Price (LKR) *</label>
+            <input id="bCost" type="number" min="0" step="0.01" required value="${item.CostPrice || 0}">
+          </div>
+          <div>
+            <label class="form-label" style="font-size:11px; font-weight:700;">Selling Price (LKR) *</label>
+            <input id="bSell" type="number" min="0" step="0.01" required value="${item.Price || 0}">
+          </div>
+          <div>
+            <label class="form-label" style="font-size:11px; font-weight:700;">Supplier</label>
+            <input id="bSupplier" type="text" placeholder="Optional">
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <input id="bNotes" type="text" placeholder="Optional notes (e.g. New supplier price / Old stock)" style="flex:1;">
+          <button type="submit" class="btn btn-primary btn-sm" id="btnAddBatchSubmit">+ Add Stock Batch</button>
+        </div>
+      </form>
+
+      <!-- Existing Batches Table -->
+      <div style="overflow-x:auto; max-height:280px; border:1px solid var(--border-card); border-radius:12px;">
+        <table style="width:100%; font-size:12.5px; border-collapse:collapse;">
+          <thead>
+            <tr style="background:var(--bg-input); text-align:left;">
+              <th style="padding:9px 10px;">Batch #</th>
+              <th style="padding:9px 8px;">Cost Price</th>
+              <th style="padding:9px 8px;">Selling Price</th>
+              <th style="padding:9px 8px;">Profit / Unit</th>
+              <th style="padding:9px 8px; text-align:center;">Remaining / Init</th>
+              <th style="padding:9px 8px;">Status</th>
+              <th style="padding:9px 10px; text-align:right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="batchesTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  `, true);
+
+  const updateMarginPreview = () => {
+    const c = parseFloat(m.querySelector('#bCost').value) || 0;
+    const s = parseFloat(m.querySelector('#bSell').value) || 0;
+    const prof = s - c;
+    const pct = c > 0 ? ((prof / c) * 100).toFixed(1) : (s > 0 ? '100.0' : '0.0');
+    const el = m.querySelector('#batchMarginPreview');
+    el.textContent = `Profit: ${fmt(prof)} (${pct}%)`;
+    el.style.color = prof >= 0 ? '#10b981' : '#ef4444';
+  };
+  m.querySelector('#bCost').oninput = updateMarginPreview;
+  m.querySelector('#bSell').oninput = updateMarginPreview;
+  updateMarginPreview();
+
+  const renderBatches = () => {
+    const tbody = m.querySelector('#batchesTbody');
+    tbody.innerHTML = batches.map(b => {
+      const prof = (+b.SellingPrice || 0) - (+b.CostPrice || 0);
+      const isAvail = b.Active && b.RemainingQty > 0;
+      return `
+        <tr style="border-bottom:1px solid var(--border-card); ${!isAvail ? 'opacity:0.6;' : ''}">
+          <td style="padding:8px 10px;">
+            <b>${esc(b.BatchNo || 'Batch')}</b>
+            ${b.Supplier ? `<div style="font-size:10.5px; color:var(--text-muted);">${esc(b.Supplier)}</div>` : ''}
+            ${b.Notes ? `<div style="font-size:10.5px; color:var(--text-muted);">${esc(b.Notes)}</div>` : ''}
+          </td>
+          <td style="padding:8px;">${fmt(b.CostPrice)}</td>
+          <td style="padding:8px;"><b style="color:var(--brand);">${fmt(b.SellingPrice)}</b></td>
+          <td style="padding:8px; color:${prof >= 0 ? '#10b981' : '#ef4444'}; font-weight:700;">${fmt(prof)}</td>
+          <td style="padding:8px; text-align:center;">
+            <span class="pill ${b.RemainingQty > 0 ? 'ok' : 'warn'}">${b.RemainingQty} / ${b.InitialQty}</span>
+          </td>
+          <td style="padding:8px;">
+            <span class="pill ${isAvail ? 'ok' : 'warn'}" style="font-size:10px;">${isAvail ? 'ACTIVE' : (b.RemainingQty <= 0 ? 'SOLD OUT' : 'OFF')}</span>
+          </td>
+          <td style="padding:8px 10px; text-align:right; white-space:nowrap;">
+            <button type="button" class="btn btn-sm btn-ghost btn-edit-batch" data-bid="${b.Id}">Edit</button>
+            <button type="button" class="btn btn-sm btn-danger btn-del-batch" data-bid="${b.Id}">✕</button>
+          </td>
+        </tr>
+      `;
+    }).join('') || `<tr><td colspan="7" class="muted" style="text-align:center; padding:24px;">No separate batches yet (currently using item stock: ${item.Stock} @ ${fmt(item.Price)}). Add a new batch above!</td></tr>`;
+
+    tbody.querySelectorAll('.btn-edit-batch').forEach(btn => {
+      btn.onclick = async () => {
+        const b = batches.find(x => x.Id === +btn.dataset.bid);
+        if (!b) return;
+        const newSell = prompt(`Edit Selling Price for ${b.BatchNo}:`, b.SellingPrice);
+        if (newSell === null) return;
+        const newCost = prompt(`Edit Cost Price for ${b.BatchNo}:`, b.CostPrice);
+        if (newCost === null) return;
+        const newQty = prompt(`Edit Remaining Qty for ${b.BatchNo}:`, b.RemainingQty);
+        if (newQty === null) return;
+        try {
+          await call('batches:update', {
+            id: b.Id,
+            batchNo: b.BatchNo,
+            costPrice: parseFloat(newCost) || 0,
+            sellingPrice: parseFloat(newSell) || 0,
+            remainingQty: parseInt(newQty, 10) || 0,
+            active: true,
+            notes: b.Notes
+          });
+          toast('Batch updated!');
+          batches = await call('batches:list', { itemId: item.Id });
+          renderBatches();
+          if (onDone) onDone();
+        } catch (err) { toast(err.message, 1); }
+      };
+    });
+
+    tbody.querySelectorAll('.btn-del-batch').forEach(btn => {
+      btn.onclick = async () => {
+        const b = batches.find(x => x.Id === +btn.dataset.bid);
+        if (!b || !confirm(`Delete batch "${b.BatchNo}"?`)) return;
+        try {
+          await call('batches:delete', { id: b.Id });
+          toast('Batch removed.');
+          batches = await call('batches:list', { itemId: item.Id });
+          renderBatches();
+          if (onDone) onDone();
+        } catch (err) { toast(err.message, 1); }
+      };
+    });
+  };
+
+  renderBatches();
+
+  m.querySelector('#addBatchForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = m.querySelector('#btnAddBatchSubmit');
+    try {
+      btn.disabled = true;
+      await call('batches:add', {
+        itemId: item.Id,
+        batchNo: m.querySelector('#bBatchNo').value.trim(),
+        qty: parseInt(m.querySelector('#bQty').value, 10),
+        costPrice: parseFloat(m.querySelector('#bCost').value) || 0,
+        sellingPrice: parseFloat(m.querySelector('#bSell').value) || 0,
+        supplier: m.querySelector('#bSupplier').value.trim(),
+        notes: m.querySelector('#bNotes').value.trim()
+      });
+      toast('✅ New stock batch added!');
+      m.querySelector('#bBatchNo').value = '';
+      m.querySelector('#bNotes').value = '';
+      batches = await call('batches:list', { itemId: item.Id });
+      renderBatches();
+      if (onDone) onDone();
+    } catch (err) {
+      toast(err.message, 1);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  m.querySelectorAll('[data-x]').forEach(el => el.onclick = m.close);
+}
+
+/* ==========================================================================
    VIEW 3: INVENTORY (ITEMS - STATIONERY, BOOKS, TOYS & SERVICES)
    ========================================================================== */
 async function vItems() {
@@ -5535,7 +5811,8 @@ async function vItems() {
           <tr>
             <th>${t('name')}</th>
             <th>${t('category')}</th>
-            <th>${t('price')}</th>
+            <th>Cost Price</th>
+            <th>Selling Price</th>
             <th>${t('stock')}</th>
             <th>${t('barcode')}</th>
             <th style="text-align:right;">Actions</th>
@@ -5544,6 +5821,15 @@ async function vItems() {
         <tbody>
           ${rows.map(i => {
             const isServ = !!(i.IsService || i.ItemType === 'Service');
+            const batches = Array.isArray(i.batches) ? i.batches : [];
+            const distinctSell = Array.from(new Set(batches.map(b => +b.SellingPrice))).sort((a, b) => a - b);
+            const distinctCost = Array.from(new Set(batches.map(b => +b.CostPrice))).sort((a, b) => a - b);
+            const sellDisplay = distinctSell.length > 1
+              ? `${fmt(distinctSell[0])} – ${fmt(distinctSell[distinctSell.length - 1])}`
+              : fmt(distinctSell.length === 1 ? distinctSell[0] : i.Price);
+            const costDisplay = distinctCost.length > 1
+              ? `${fmt(distinctCost[0])} – ${fmt(distinctCost[distinctCost.length - 1])}`
+              : (distinctCost.length === 1 ? fmt(distinctCost[0]) : (i.CostPrice > 0 ? fmt(i.CostPrice) : '<span class="muted">—</span>'));
             return `
             <tr>
               <td>
@@ -5554,6 +5840,7 @@ async function vItems() {
                   <div>
                     <b>${esc(i.Name)}</b>
                     ${isServ ? `<small style="display:block; color:#6366f1; font-size:10px; font-weight:800;">⚙️ Print / Doc Service</small>` : ''}
+                    ${batches.length > 1 ? `<small style="display:block; color:var(--brand); font-size:10.5px; font-weight:800;">📦 ${batches.length} Stock Batches</small>` : ''}
                   </div>
                 </div>
               </td>
@@ -5563,8 +5850,10 @@ async function vItems() {
                 </span>
               </td>
               <td>
-                <b>${fmt(i.Price)}</b>
-                ${i.CostPrice > 0 ? `<small class="muted" style="display:block; font-size:10px; font-weight:700; color:var(--text-dim);">Cost: ${fmt(i.CostPrice)}</small>` : ''}
+                <span style="font-weight:700; color:var(--text-dim);">${costDisplay}</span>
+              </td>
+              <td>
+                <b>${sellDisplay}</b>
               </td>
               <td>
                 ${isServ 
@@ -5573,13 +5862,14 @@ async function vItems() {
                 }
               </td>
               <td><code class="muted">${esc(i.Barcode || '—')}</code></td>
-              <td style="text-align:right;">
+              <td style="text-align:right; white-space:nowrap;">
+                ${!isServ ? `<button class="btn btn-sm btn-secondary" data-a="b" data-id="${i.Id}" title="Add or manage stock batches with different cost &amp; selling prices">📦 Batches</button>` : ''}
                 <button class="btn btn-sm btn-ghost" data-a="e" data-id="${i.Id}">${t('edit')}</button>
                 <button class="btn btn-sm btn-danger" data-a="d" data-id="${i.Id}">${t('del')}</button>
               </td>
             </tr>
           `;
-          }).join('') || `<tr><td colspan="6" class="muted" style="text-align:center; padding:30px;">${t('noData')}</td></tr>`}
+          }).join('') || `<tr><td colspan="7" class="muted" style="text-align:center; padding:30px;">${t('noData')}</td></tr>`}
         </tbody>
       </table>
     `;
@@ -5606,6 +5896,10 @@ async function vItems() {
     const b = e.target.closest('button');
     if (!b) return;
     const id = +b.dataset.id;
+    if (b.dataset.a === 'b') {
+      const it = items.find(i => i.Id === id);
+      if (it) showItemBatchesModal(it, () => vItems());
+    }
     if (b.dataset.a === 'e') itemForm(items.find(i => i.Id === id));
     if (b.dataset.a === 'd' && confirm(t('confirmDel'))) {
       try {
@@ -6946,7 +7240,8 @@ async function showNewGrnModal() {
     category: catalog[0].Category,
     currentStock: catalog[0].Stock,
     qty: 10,
-    unitCost: Math.round(catalog[0].Price * 0.75),
+    unitCost: catalog[0].CostPrice > 0 ? +catalog[0].CostPrice : Math.round(catalog[0].Price * 0.75),
+    sellingPrice: +catalog[0].Price,
     batchNo: `BCH-${d.getFullYear()}${pad(d.getMonth()+1)}-01`
   });
 
@@ -7004,8 +7299,9 @@ async function showNewGrnModal() {
               <th style="padding:8px 10px;">Item & Category</th>
               <th style="padding:8px 6px; text-align:center;">Current</th>
               <th style="padding:8px 6px; width:80px; text-align:center;">Inward Qty</th>
-              <th style="padding:8px 6px; width:100px;">Unit Cost</th>
-              <th style="padding:8px 6px; width:140px;">Batch / Lot No</th>
+              <th style="padding:8px 6px; width:100px;">Cost Price</th>
+              <th style="padding:8px 6px; width:105px;">Selling Price</th>
+              <th style="padding:8px 6px; width:130px;">Batch / Lot No</th>
               <th style="padding:8px 6px; text-align:right;">Line Total</th>
               <th style="padding:8px 6px; width:30px;"></th>
             </tr>
@@ -7046,6 +7342,9 @@ async function showNewGrnModal() {
           <input type="number" min="0" step="0.01" value="${r.unitCost}" data-idx="${i}" data-f="unitCost" style="padding:5px; width:100%;">
         </td>
         <td style="padding:8px 6px;">
+          <input type="number" min="0" step="0.01" value="${r.sellingPrice}" data-idx="${i}" data-f="sellingPrice" style="padding:5px; width:100%; font-weight:700; color:var(--brand);">
+        </td>
+        <td style="padding:8px 6px;">
           <input type="text" value="${esc(r.batchNo)}" placeholder="Batch / Lot #" data-idx="${i}" data-f="batchNo" style="padding:5px; width:100%;">
         </td>
         <td style="padding:8px 6px; text-align:right; font-weight:800; color:var(--brand);">
@@ -7055,7 +7354,7 @@ async function showNewGrnModal() {
           <button type="button" class="btn-ghost" data-delrow="${i}" style="color:var(--bad); font-size:14px; cursor:pointer; border:0; padding:2px;">✕</button>
         </td>
       </tr>
-    `).join('') || `<tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">No items added yet. Search and select items above.</td></tr>`;
+    `).join('') || `<tr><td colspan="8" class="muted" style="text-align:center; padding:20px;">No items added yet. Search and select items above.</td></tr>`;
 
     const tot = rows.reduce((s, r) => s + (Number(r.qty) || 0) * (Number(r.unitCost) || 0), 0);
     m.querySelector('#grnTotalCost').textContent = fmt(tot);
@@ -7115,7 +7414,8 @@ async function showNewGrnModal() {
         category: it.Category,
         currentStock: it.Stock,
         qty: 10,
-        unitCost: Math.round(it.Price * 0.75),
+        unitCost: it.CostPrice > 0 ? +it.CostPrice : Math.round(it.Price * 0.75),
+        sellingPrice: +it.Price,
         batchNo: `BCH-${d.getFullYear()}${pad(d.getMonth()+1)}-${String(rows.length + 1).padStart(2, '0')}`
       });
       searchInput.value = '';
@@ -7139,7 +7439,8 @@ async function showNewGrnModal() {
       category: first.Category,
       currentStock: first.Stock,
       qty: 10,
-      unitCost: Math.round(first.Price * 0.75),
+      unitCost: first.CostPrice > 0 ? +first.CostPrice : Math.round(first.Price * 0.75),
+      sellingPrice: +first.Price,
       batchNo: ''
     });
     renderRows();
@@ -7179,6 +7480,7 @@ async function showNewGrnModal() {
           itemId: +r.itemId,
           qty: +r.qty || 1,
           unitCost: +r.unitCost || 0,
+          sellingPrice: r.sellingPrice !== undefined && r.sellingPrice !== '' ? +r.sellingPrice : undefined,
           batchNo: r.batchNo
         }))
       });

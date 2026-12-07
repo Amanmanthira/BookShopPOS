@@ -31,7 +31,8 @@ const SCHEMA = [
 `IF OBJECT_ID('SupplierReturns','U') IS NULL CREATE TABLE SupplierReturns(Id INT IDENTITY PRIMARY KEY, ReturnNo NVARCHAR(50) NOT NULL UNIQUE, GrnId INT NULL REFERENCES GRNs(Id), GrnNo NVARCHAR(50) NULL, Supplier NVARCHAR(100) NOT NULL, TotalDebit DECIMAL(12,2) NOT NULL DEFAULT 0, Reason NVARCHAR(250) NULL, Notes NVARCHAR(500) NULL, ReturnedBy NVARCHAR(100) NOT NULL, CreatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME())`,
 `IF OBJECT_ID('SupplierReturnItems','U') IS NULL CREATE TABLE SupplierReturnItems(Id INT IDENTITY PRIMARY KEY, ReturnId INT NOT NULL REFERENCES SupplierReturns(Id) ON DELETE CASCADE, ItemId INT NOT NULL REFERENCES Items(Id), ItemName NVARCHAR(100) NOT NULL, Qty INT NOT NULL, UnitCost DECIMAL(12,2) NOT NULL DEFAULT 0, LineTotal DECIMAL(12,2) NOT NULL DEFAULT 0, BatchNo NVARCHAR(50) NULL, Reason NVARCHAR(100) NULL)`,
 `IF OBJECT_ID('Categories','U') IS NULL CREATE TABLE Categories(Id INT IDENTITY PRIMARY KEY, Name NVARCHAR(50) NOT NULL UNIQUE, Icon NVARCHAR(10) NULL DEFAULT '📦', CreatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME())`,
-`IF OBJECT_ID('Discounts','U') IS NULL CREATE TABLE Discounts(Id INT IDENTITY PRIMARY KEY, Name NVARCHAR(100) NOT NULL, SeasonTag NVARCHAR(40) NULL DEFAULT 'Seasonal', Icon NVARCHAR(16) NULL DEFAULT '🏷️', DiscountPct DECIMAL(5,2) NOT NULL, Scope NVARCHAR(20) NOT NULL CHECK (Scope IN ('All','Category','Items')), TargetCategories NVARCHAR(MAX) NULL, TargetItemIds NVARCHAR(MAX) NULL, StartDate DATETIME2 NULL, EndDate DATETIME2 NULL, Active BIT NOT NULL DEFAULT 1, Notes NVARCHAR(250) NULL, CreatedBy NVARCHAR(100) NULL, CreatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME(), UpdatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME())`
+`IF OBJECT_ID('Discounts','U') IS NULL CREATE TABLE Discounts(Id INT IDENTITY PRIMARY KEY, Name NVARCHAR(100) NOT NULL, SeasonTag NVARCHAR(40) NULL DEFAULT 'Seasonal', Icon NVARCHAR(16) NULL DEFAULT '🏷️', DiscountPct DECIMAL(5,2) NOT NULL, Scope NVARCHAR(20) NOT NULL CHECK (Scope IN ('All','Category','Items')), TargetCategories NVARCHAR(MAX) NULL, TargetItemIds NVARCHAR(MAX) NULL, StartDate DATETIME2 NULL, EndDate DATETIME2 NULL, Active BIT NOT NULL DEFAULT 1, Notes NVARCHAR(250) NULL, CreatedBy NVARCHAR(100) NULL, CreatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME(), UpdatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME())`,
+`IF OBJECT_ID('ItemBatches','U') IS NULL CREATE TABLE ItemBatches(Id INT IDENTITY PRIMARY KEY, ItemId INT NOT NULL REFERENCES Items(Id) ON DELETE CASCADE, BatchNo NVARCHAR(60) NULL, CostPrice DECIMAL(12,2) NOT NULL DEFAULT 0, SellingPrice DECIMAL(12,2) NOT NULL, InitialQty INT NOT NULL DEFAULT 0, RemainingQty INT NOT NULL DEFAULT 0, GrnId INT NULL, Supplier NVARCHAR(100) NULL, Notes NVARCHAR(200) NULL, Active BIT NOT NULL DEFAULT 1, CreatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME())`
 ];
 
 const DEFAULT_BOOKSHOP_ITEMS = [
@@ -127,6 +128,12 @@ async function initDb() {
       ALTER TABLE Items ADD IsService BIT NOT NULL DEFAULT 0;
     IF COL_LENGTH('Items', 'CostPrice') IS NULL
       ALTER TABLE Items ADD CostPrice DECIMAL(12,2) NULL DEFAULT 0;
+    IF COL_LENGTH('SaleItems', 'BatchId') IS NULL
+      ALTER TABLE SaleItems ADD BatchId INT NULL;
+    IF COL_LENGTH('SaleItems', 'CostPrice') IS NULL
+      ALTER TABLE SaleItems ADD CostPrice DECIMAL(12,2) NULL DEFAULT 0;
+    IF COL_LENGTH('GRNItems', 'SellingPrice') IS NULL
+      ALTER TABLE GRNItems ADD SellingPrice DECIMAL(12,2) NULL;
     IF COL_LENGTH('Users', 'Permissions') IS NULL
       ALTER TABLE Users ADD Permissions NVARCHAR(500) NULL;
     IF OBJECT_ID('SubscriptionCodes','U') IS NULL
@@ -335,9 +342,9 @@ function hasAccess(ch, session, roles) {
     if (ch === 'discounts:active') return userPerms.includes('pos') || userPerms.includes('discounts') || userPerms.includes('items');
     return userPerms.includes('discounts');
   }
-  if (ch.startsWith('items:') || ch.startsWith('categories:')) {
-    if (ch === 'items:list' || ch === 'categories:list') return userPerms.includes('pos') || userPerms.includes('items') || userPerms.includes('grn');
-    return userPerms.includes('items');
+  if (ch.startsWith('items:') || ch.startsWith('categories:') || ch.startsWith('batches:')) {
+    if (ch === 'items:list' || ch === 'categories:list' || ch === 'batches:list') return userPerms.includes('pos') || userPerms.includes('items') || userPerms.includes('grn');
+    return userPerms.includes('items') || userPerms.includes('grn');
   }
   if (ch.startsWith('grn:') || ch.startsWith('supplierReturns:')) return userPerms.includes('grn');
   if (ch.startsWith('returns:')) return userPerms.includes('pos') || userPerms.includes('reports');
@@ -1288,9 +1295,145 @@ handle('users:changePassword', ADMIN, async ({ id, newPassword }) => {
   return true;
 });
 
-handle('items:list', ALL, async () => (await pool.request().query(
-  'SELECT Id, Name, Category, Price, ISNULL(CostPrice, 0) AS CostPrice, Stock, Barcode, ImageUrl, Active, ISNULL(IsService, 0) AS IsService, ISNULL(ItemType, \'Product\') AS ItemType FROM Items WHERE Active=1 ORDER BY Category,Name'
-)).recordset);
+handle('items:list', ALL, async () => {
+  const [itemsRes, batchesRes] = await Promise.all([
+    pool.request().query('SELECT Id, Name, Category, Price, ISNULL(CostPrice, 0) AS CostPrice, Stock, Barcode, ImageUrl, Active, ISNULL(IsService, 0) AS IsService, ISNULL(ItemType, \'Product\') AS ItemType FROM Items WHERE Active=1 ORDER BY Category,Name'),
+    pool.request().query('SELECT Id, ItemId, BatchNo, CostPrice, SellingPrice, InitialQty, RemainingQty, Supplier, Notes, CreatedAt FROM ItemBatches WHERE Active=1 AND RemainingQty > 0 ORDER BY CreatedAt ASC, Id ASC').catch(() => ({ recordset: [] }))
+  ]);
+  const batchMap = new Map();
+  for (const b of batchesRes.recordset) {
+    if (!batchMap.has(b.ItemId)) batchMap.set(b.ItemId, []);
+    batchMap.get(b.ItemId).push(b);
+  }
+  return itemsRes.recordset.map(it => ({
+    ...it,
+    batches: batchMap.get(it.Id) || []
+  }));
+});
+
+/* ---------- Stock Batches (Multi-Price & Cost Tracking per Product) ---------- */
+async function ensureInitialBatchForItem(txOrPool, itemId) {
+  const req = () => new sql.Request(txOrPool);
+  const cnt = (await req().input('iid', sql.Int, itemId).query('SELECT COUNT(*) AS c FROM ItemBatches WHERE ItemId=@iid')).recordset[0].c;
+  if (cnt > 0) return;
+  const it = (await req().input('iid', sql.Int, itemId).query('SELECT Id, Price, ISNULL(CostPrice, 0) AS CostPrice, Stock, ISNULL(IsService, 0) AS IsService FROM Items WHERE Id=@iid')).recordset[0];
+  if (it && !it.IsService && it.Stock > 0) {
+    await req()
+      .input('iid', sql.Int, itemId)
+      .input('bn', sql.NVarChar(60), 'Opening Stock')
+      .input('cp', sql.Decimal(12, 2), +it.CostPrice || 0)
+      .input('sp', sql.Decimal(12, 2), +it.Price || 0)
+      .input('iq', sql.Int, it.Stock)
+      .input('rq', sql.Int, it.Stock)
+      .query('INSERT INTO ItemBatches(ItemId,BatchNo,CostPrice,SellingPrice,InitialQty,RemainingQty,Notes) VALUES(@iid,@bn,@cp,@sp,@iq,@rq,\'Existing stock before batch entry\')');
+  }
+}
+
+async function syncItemStockFromBatches(txOrPool, itemId) {
+  const req = () => new sql.Request(txOrPool);
+  const sumRes = (await req().input('iid', sql.Int, itemId)
+    .query('SELECT ISNULL(SUM(RemainingQty), 0) AS TotalStock FROM ItemBatches WHERE ItemId=@iid AND Active=1 AND RemainingQty > 0')).recordset[0];
+  const totalStock = sumRes ? parseInt(sumRes.TotalStock) || 0 : 0;
+  await req().input('iid', sql.Int, itemId).input('st', sql.Int, totalStock).query('UPDATE Items SET Stock=@st WHERE Id=@iid');
+  return totalStock;
+}
+
+handle('batches:list', ALL, async ({ itemId }) => {
+  if (!itemId) throw new Error('Item ID is required');
+  return (await pool.request().input('iid', sql.Int, itemId)
+    .query('SELECT * FROM ItemBatches WHERE ItemId=@iid ORDER BY Active DESC, CASE WHEN RemainingQty > 0 THEN 0 ELSE 1 END, CreatedAt DESC, Id DESC')).recordset;
+});
+
+handle('batches:add', MA, async ({ itemId, batchNo, costPrice, sellingPrice, qty, supplier, notes }) => {
+  if (!itemId) throw new Error('Item ID is required');
+  const q = parseInt(qty);
+  const cost = Math.max(0, +costPrice || 0);
+  const sell = +sellingPrice;
+  if (!(q > 0)) throw new Error('Quantity must be greater than 0');
+  if (!(sell >= 0)) throw new Error('Selling price must be zero or more');
+
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    const it = (await new sql.Request(tx).input('iid', sql.Int, itemId).query('SELECT Id, IsService FROM Items WHERE Id=@iid AND Active=1')).recordset[0];
+    if (!it) throw new Error('Product not found');
+    if (it.IsService) throw new Error('Service items do not use stock batches');
+
+    await ensureInitialBatchForItem(tx, itemId);
+
+    const pad = n => String(n).padStart(2, '0');
+    const d = new Date();
+    const finalBatchNo = (batchNo || '').trim() || `BCH-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${Math.floor(100 + Math.random() * 900)}`;
+
+    const ins = await new sql.Request(tx)
+      .input('iid', sql.Int, itemId)
+      .input('bn', sql.NVarChar(60), finalBatchNo)
+      .input('cp', sql.Decimal(12, 2), cost)
+      .input('sp', sql.Decimal(12, 2), sell)
+      .input('iq', sql.Int, q)
+      .input('rq', sql.Int, q)
+      .input('sup', sql.NVarChar(100), (supplier || '').trim() || null)
+      .input('not', sql.NVarChar(200), (notes || '').trim() || null)
+      .query('INSERT INTO ItemBatches(ItemId,BatchNo,CostPrice,SellingPrice,InitialQty,RemainingQty,Supplier,Notes) OUTPUT inserted.Id VALUES(@iid,@bn,@cp,@sp,@iq,@rq,@sup,@not)');
+
+    const totalStock = await syncItemStockFromBatches(tx, itemId);
+    await tx.commit();
+    return { id: ins.recordset[0].Id, totalStock };
+  } catch (e) {
+    try { await tx.rollback(); } catch {}
+    throw e;
+  }
+});
+
+handle('batches:update', MA, async ({ id, batchNo, costPrice, sellingPrice, remainingQty, active, notes }) => {
+  if (!id) throw new Error('Batch ID is required');
+  const rem = parseInt(remainingQty);
+  const cost = Math.max(0, +costPrice || 0);
+  const sell = +sellingPrice;
+  if (!(rem >= 0)) throw new Error('Remaining quantity must be 0 or more');
+  if (!(sell >= 0)) throw new Error('Selling price must be zero or more');
+
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    const existing = (await new sql.Request(tx).input('id', sql.Int, id).query('SELECT ItemId FROM ItemBatches WHERE Id=@id')).recordset[0];
+    if (!existing) throw new Error('Batch not found');
+
+    await new sql.Request(tx)
+      .input('id', sql.Int, id)
+      .input('bn', sql.NVarChar(60), (batchNo || '').trim() || 'Batch')
+      .input('cp', sql.Decimal(12, 2), cost)
+      .input('sp', sql.Decimal(12, 2), sell)
+      .input('rq', sql.Int, rem)
+      .input('act', sql.Bit, active === false ? 0 : 1)
+      .input('not', sql.NVarChar(200), (notes || '').trim() || null)
+      .query('UPDATE ItemBatches SET BatchNo=@bn, CostPrice=@cp, SellingPrice=@sp, RemainingQty=@rq, Active=@act, Notes=@not WHERE Id=@id');
+
+    const totalStock = await syncItemStockFromBatches(tx, existing.ItemId);
+    await tx.commit();
+    return { id, totalStock };
+  } catch (e) {
+    try { await tx.rollback(); } catch {}
+    throw e;
+  }
+});
+
+handle('batches:delete', MA, async ({ id }) => {
+  if (!id) throw new Error('Batch ID is required');
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    const existing = (await new sql.Request(tx).input('id', sql.Int, id).query('SELECT ItemId FROM ItemBatches WHERE Id=@id')).recordset[0];
+    if (!existing) throw new Error('Batch not found');
+    await new sql.Request(tx).input('id', sql.Int, id).query('DELETE FROM ItemBatches WHERE Id=@id');
+    const totalStock = await syncItemStockFromBatches(tx, existing.ItemId);
+    await tx.commit();
+    return { deleted: true, totalStock };
+  } catch (e) {
+    try { await tx.rollback(); } catch {}
+    throw e;
+  }
+});
 
 handle('items:save', MA, async ({ id, name, category, price, costPrice, stock, barcode, imageUrl, itemType, isService }) => {
   price = +price; stock = parseInt(stock) || 0;
@@ -1516,26 +1659,60 @@ handle('sales:checkout', ALL, async ({ lines, paid, paymentMethod, billDiscount,
       if (!(qty > 0)) throw new Error('Invalid quantity');
 
       const it = (await new sql.Request(tx).input('id', sql.Int, l.id)
-        .query('SELECT Id, Name, Price, Stock, ISNULL(IsService, 0) AS IsService, ISNULL(ItemType, \'Product\') AS ItemType FROM Items WHERE Id=@id AND Active=1')).recordset[0];
+        .query('SELECT Id, Name, Price, ISNULL(CostPrice, 0) AS CostPrice, Stock, ISNULL(IsService, 0) AS IsService, ISNULL(ItemType, \'Product\') AS ItemType FROM Items WHERE Id=@id AND Active=1')).recordset[0];
       if (!it) throw new Error(`Item unavailable (#${l.id})`);
 
       let unitPrice = it.Price;
+      let unitCost = +it.CostPrice || 0;
+      let batchId = l.batchId ? parseInt(l.batchId) : null;
       let itemName = it.Name;
 
       if (it.IsService) {
         // Service items: allow custom price and name overrides from Service Calculator
         if (l.customPrice !== undefined && +l.customPrice >= 0) unitPrice = +l.customPrice;
         if (l.customName && l.customName.trim()) itemName = l.customName.trim();
+        batchId = null;
         // Do not deduct stock for service items
       } else {
-        // Physical Product: require Stock >= qty and deduct
+        // Physical Product: deduct from selected batch (or FIFO if batches exist) and sync Items.Stock
+        if (batchId) {
+          const bRes = (await new sql.Request(tx)
+            .input('bid', sql.Int, batchId)
+            .input('iid', sql.Int, l.id)
+            .input('q', sql.Int, qty)
+            .query('UPDATE ItemBatches SET RemainingQty = RemainingQty - @q OUTPUT inserted.Id, inserted.SellingPrice, inserted.CostPrice, inserted.BatchNo WHERE Id=@bid AND ItemId=@iid AND Active=1 AND RemainingQty>=@q')).recordset[0];
+          if (!bRes) throw new Error(`Insufficient stock in selected batch for "${it.Name}"`);
+          unitPrice = +bRes.SellingPrice;
+          unitCost = +bRes.CostPrice;
+        } else {
+          // Check if item uses batches; if so, deduct FIFO
+          const activeBatches = (await new sql.Request(tx).input('iid', sql.Int, l.id)
+            .query('SELECT Id, CostPrice, SellingPrice, RemainingQty FROM ItemBatches WHERE ItemId=@iid AND Active=1 AND RemainingQty > 0 ORDER BY CreatedAt ASC, Id ASC')).recordset;
+          if (activeBatches.length > 0) {
+            let need = qty;
+            let totalBatchCost = 0;
+            batchId = activeBatches[0].Id;
+            unitPrice = +activeBatches[0].SellingPrice;
+            for (const ab of activeBatches) {
+              if (need <= 0) break;
+              const take = Math.min(need, ab.RemainingQty);
+              await new sql.Request(tx).input('bid', sql.Int, ab.Id).input('t', sql.Int, take)
+                .query('UPDATE ItemBatches SET RemainingQty = RemainingQty - @t WHERE Id=@bid');
+              totalBatchCost += take * (+ab.CostPrice || 0);
+              need -= take;
+            }
+            if (need > 0) throw new Error(`Insufficient batch stock for "${it.Name}"`);
+            unitCost = r2(totalBatchCost / qty);
+          }
+        }
+
         const r = (await new sql.Request(tx).input('id', sql.Int, l.id).input('q', sql.Int, qty)
           .query('UPDATE Items SET Stock=Stock-@q OUTPUT inserted.Id,inserted.Name,inserted.Price WHERE Id=@id AND Active=1 AND Stock>=@q')).recordset[0];
         if (!r) throw new Error(`Insufficient stock for "${it.Name}" (Available: ${it.Stock}, Requested: ${qty})`);
       }
 
       const lt = r2(unitPrice * qty * (1 - disc / 100)); subtotal += lt;
-      out.push({ id: it.Id, name: itemName, price: unitPrice, qty, disc, total: lt, isService: !!it.IsService });
+      out.push({ id: it.Id, batchId, name: itemName, price: unitPrice, costPrice: unitCost, qty, disc, total: lt, isService: !!it.IsService });
     }
     subtotal = r2(subtotal);
     const discAmount = r2(Math.max(0, Math.min(subtotal, +billDiscount || 0)));
@@ -1579,9 +1756,10 @@ handle('sales:checkout', ALL, async ({ lines, paid, paymentMethod, billDiscount,
     const invoiceNo = 'INV-' + String(sale).padStart(6, '0');
     await new sql.Request(tx).input('i', sql.NVarChar, invoiceNo).input('id', sql.Int, sale).query('UPDATE Sales SET InvoiceNo=@i WHERE Id=@id');
     for (const l of out)
-      await new sql.Request(tx).input('s', sql.Int, sale).input('i', sql.Int, l.id).input('n', sql.NVarChar, l.name)
-        .input('q', sql.Int, l.qty).input('u', sql.Decimal(12, 2), l.price).input('d', sql.Decimal(5, 2), l.disc).input('t', sql.Decimal(12, 2), l.total)
-        .query('INSERT INTO SaleItems(SaleId,ItemId,ItemName,Qty,UnitPrice,DiscountPct,LineTotal) VALUES(@s,@i,@n,@q,@u,@d,@t)');
+      await new sql.Request(tx).input('s', sql.Int, sale).input('i', sql.Int, l.id).input('bid', sql.Int, l.batchId || null)
+        .input('n', sql.NVarChar, l.name).input('q', sql.Int, l.qty).input('u', sql.Decimal(12, 2), l.price)
+        .input('cp', sql.Decimal(12, 2), l.costPrice || 0).input('d', sql.Decimal(5, 2), l.disc).input('t', sql.Decimal(12, 2), l.total)
+        .query('INSERT INTO SaleItems(SaleId,ItemId,BatchId,ItemName,Qty,UnitPrice,CostPrice,DiscountPct,LineTotal) VALUES(@s,@i,@bid,@n,@q,@u,@cp,@d,@t)');
     await tx.commit();
     const st = await getSettings();
     return {
@@ -2086,6 +2264,7 @@ handle('grn:create', MA, async ({ grnNo, supplier, invoiceRef, notes, items }) =
       if (!it) throw new Error(`Invalid item ID: ${row.itemId}`);
       const qty = parseInt(row.qty);
       const unitCost = Math.max(0, +row.unitCost || 0);
+      const sellingPrice = (row.sellingPrice !== undefined && row.sellingPrice !== '' && +row.sellingPrice >= 0) ? r2(+row.sellingPrice) : +it.Price;
       if (!(qty > 0)) throw new Error(`Invalid quantity for item ${it.Name}`);
       const lineTotal = r2(qty * unitCost);
       totalCost += lineTotal;
@@ -2094,6 +2273,7 @@ handle('grn:create', MA, async ({ grnNo, supplier, invoiceRef, notes, items }) =
         itemName: it.Name,
         qty,
         unitCost,
+        sellingPrice,
         lineTotal,
         batchNo: row.batchNo?.trim() || null,
         updatePrice: Boolean(row.updatePrice),
@@ -2120,22 +2300,34 @@ handle('grn:create', MA, async ({ grnNo, supplier, invoiceRef, notes, items }) =
         .input('inm', sql.NVarChar, v.itemName)
         .input('q', sql.Int, v.qty)
         .input('uc', sql.Decimal(12, 2), v.unitCost)
+        .input('sp', sql.Decimal(12, 2), v.sellingPrice)
         .input('lt', sql.Decimal(12, 2), v.lineTotal)
         .input('bn', sql.NVarChar, v.batchNo)
         .input('ed', sql.NVarChar, null)
-        .query('INSERT INTO GRNItems(GrnId,ItemId,ItemName,Qty,UnitCost,LineTotal,BatchNo,ExpiryDate) VALUES(@gid,@iid,@inm,@q,@uc,@lt,@bn,@ed)');
+        .query('INSERT INTO GRNItems(GrnId,ItemId,ItemName,Qty,UnitCost,SellingPrice,LineTotal,BatchNo,ExpiryDate) VALUES(@gid,@iid,@inm,@q,@uc,@sp,@lt,@bn,@ed)');
+
+      // Preserve any existing stock as an Opening Stock batch before adding the new GRN batch
+      await ensureInitialBatchForItem(tx, v.itemId);
 
       await new sql.Request(tx)
         .input('iid', sql.Int, v.itemId)
-        .input('q', sql.Int, v.qty)
-        .query('UPDATE Items SET Stock = Stock + @q WHERE Id=@iid');
+        .input('bn', sql.NVarChar(60), v.batchNo || finalGrnNo)
+        .input('cp', sql.Decimal(12, 2), v.unitCost)
+        .input('sp', sql.Decimal(12, 2), v.sellingPrice)
+        .input('iq', sql.Int, v.qty)
+        .input('rq', sql.Int, v.qty)
+        .input('gid', sql.Int, grnId)
+        .input('sup', sql.NVarChar(100), supplier.trim())
+        .query('INSERT INTO ItemBatches(ItemId,BatchNo,CostPrice,SellingPrice,InitialQty,RemainingQty,GrnId,Supplier) VALUES(@iid,@bn,@cp,@sp,@iq,@rq,@gid,@sup)');
 
-      if (v.updatePrice && v.newPrice > 0) {
-        await new sql.Request(tx)
-          .input('iid', sql.Int, v.itemId)
-          .input('np', sql.Decimal(12, 2), r2(v.newPrice))
-          .query('UPDATE Items SET Price = @np WHERE Id=@iid');
-      }
+      await syncItemStockFromBatches(tx, v.itemId);
+
+      // Update item's latest reference cost & selling price
+      await new sql.Request(tx)
+        .input('iid', sql.Int, v.itemId)
+        .input('cp', sql.Decimal(12, 2), v.unitCost)
+        .input('sp', sql.Decimal(12, 2), v.sellingPrice)
+        .query('UPDATE Items SET CostPrice=@cp, Price=@sp WHERE Id=@iid');
     }
 
     await tx.commit();
