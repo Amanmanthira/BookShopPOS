@@ -1411,8 +1411,8 @@ input:focus, select:focus, textarea:focus {
    ========================================================================== */
 .pos-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 450px;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) 10px var(--pos-cart-width, 490px);
+  gap: 2px;
   height: 100%;
   min-height: 0;
   min-width: 0;
@@ -1421,16 +1421,42 @@ input:focus, select:focus, textarea:focus {
 
 @media (max-width: 1366px) {
   .pos-layout {
-    grid-template-columns: minmax(0, 1fr) 420px;
-    gap: 12px;
+    grid-template-columns: minmax(0, 1fr) 10px var(--pos-cart-width, 465px);
+    gap: 2px;
   }
 }
 
 @media (max-width: 1200px) {
   .pos-layout {
-    grid-template-columns: minmax(0, 1fr) 390px;
-    gap: 10px;
+    grid-template-columns: minmax(0, 1fr) 10px var(--pos-cart-width, 430px);
+    gap: 2px;
   }
+}
+
+.pos-cart-resizer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  border-radius: 99px;
+  transition: background 0.15s ease;
+}
+
+.pos-resizer-grip {
+  width: 4px;
+  height: 44px;
+  border-radius: 99px;
+  background: var(--border-card);
+  transition: all 0.15s ease;
+}
+
+.pos-cart-resizer:hover .pos-resizer-grip,
+.pos-cart-resizer.dragging .pos-resizer-grip {
+  background: var(--brand);
+  height: 72px;
+  box-shadow: 0 0 10px var(--brand-glow);
 }
 
 .pos-catalog {
@@ -3999,6 +4025,200 @@ tfoot td {
   justify-content: center;
   flex-shrink: 0;
 }
+
+/* ==========================================================================
+   HYBRID TOUCH-POS + KEYBOARD/MOUSE ERGONOMICS
+   ========================================================================== */
+button, .btn, .item-tile, .category-chip, .pay-method-btn, .quick-cash-btn, .qty-step-btn, .nav-item-btn, .tpad-btn, .tqw-key {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.item-tile:active, .category-chip:active, .pay-method-btn:active, .qty-step-btn:active, .tpad-btn:active, .tqw-key:active {
+  transform: scale(0.96);
+}
+
+.pos-search-clear-btn, .pos-touch-kbd-btn {
+  border: none;
+  background: var(--bg-card-subtle);
+  color: var(--text-muted);
+  border-radius: 8px;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 800;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.pos-search-clear-btn:hover, .pos-touch-kbd-btn:hover {
+  background: var(--brand-light);
+  color: var(--brand);
+}
+
+/* Touch Numpad */
+.touch-numpad {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--bg-card-subtle);
+  border: 1.5px solid var(--border-card);
+  margin-top: 2px;
+}
+
+.tpad-btn {
+  height: 44px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-card);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.12s ease;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
+}
+
+.tpad-btn:hover {
+  border-color: var(--brand);
+  background: var(--brand-light);
+}
+
+.tpad-btn.tpad-fn {
+  background: rgba(239, 68, 68, 0.1);
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.25);
+  font-size: 13.5px;
+}
+
+.tpad-btn.tpad-accent {
+  background: rgba(99, 102, 241, 0.12);
+  color: var(--brand);
+  border-color: rgba(99, 102, 241, 0.28);
+  font-size: 13.5px;
+}
+
+.tpad-btn.tpad-pay {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #fff;
+  border-color: transparent;
+  font-size: 14px;
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+}
+
+/* Touch Mode Boosted Ergonomics */
+.touch-pos-mode .category-chip {
+  min-height: 40px;
+  padding: 8px 16px;
+  font-size: 13px;
+}
+
+.touch-pos-mode .qty-step-btn {
+  width: 36px;
+  height: 36px;
+  font-size: 17px;
+}
+
+.touch-pos-mode .pay-method-btn {
+  min-height: 46px;
+  font-size: 13.5px;
+}
+
+.touch-pos-mode .quick-cash-btn {
+  min-height: 40px;
+  font-size: 13px;
+}
+
+.touch-pos-mode #pay {
+  min-height: 50px;
+  font-size: 15.5px;
+}
+
+.touch-pos-mode .item-tile {
+  padding: 12px;
+}
+
+/* Floating Touch QWERTY Keyboard */
+.touch-qwerty-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 1200;
+  width: min(760px, 95vw);
+  background: var(--bg-card);
+  border: 1.5px solid var(--brand);
+  border-radius: 18px;
+  padding: 12px 14px 14px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+}
+
+.touch-qwerty-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  font-weight: 800;
+  font-size: 13px;
+}
+
+.touch-qwerty-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tqw-row {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.tqw-key {
+  flex: 1;
+  max-width: 58px;
+  height: 46px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-card);
+  background: var(--bg-card-subtle);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tqw-key:hover {
+  border-color: var(--brand);
+  background: var(--brand-light);
+}
+
+.tqw-key.tqw-space {
+  max-width: 140px;
+  flex: 2.2;
+  font-size: 13px;
+}
+
+.tqw-key.tqw-back {
+  max-width: 74px;
+  background: rgba(239, 68, 68, 0.1);
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.25);
+}
+
 
 
 
