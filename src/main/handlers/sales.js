@@ -3,8 +3,9 @@ const ctx = require("../context");
 const { ALL, MA, r2 } = require("../config");
 const { getSettings, rng, RANGE } = require("../db");
 const { handle } = require("../ipc");
+const { buildBillSmsMessage, sendSms } = require("../sms");
 
-handle('sales:checkout', ALL, async ({ lines, paid, paymentMethod, billDiscount, splitCash, splitCard }) => {
+handle('sales:checkout', ALL, async ({ lines, paid, paymentMethod, billDiscount, splitCash, splitCard, customerPhone }) => {
   if (!Array.isArray(lines) || !lines.length) throw new Error('Cart is empty');
   const tx = new sql.Transaction(ctx.pool); await tx.begin();
   try {
@@ -99,6 +100,8 @@ handle('sales:checkout', ALL, async ({ lines, paid, paymentMethod, billDiscount,
 
     const recordedPaid = method === 'Split' ? r2(paid + finalSplitCard) : paid;
 
+    const cleanPhone = (customerPhone || '').trim() || null;
+
     const sale = (await new sql.Request(tx)
       .input('c', sql.Int, ctx.session.id)
       .input('t', sql.Decimal(12, 2), total)
@@ -106,7 +109,8 @@ handle('sales:checkout', ALL, async ({ lines, paid, paymentMethod, billDiscount,
       .input('b', sql.Decimal(12, 2), balance)
       .input('m', sql.NVarChar, method)
       .input('d', sql.Decimal(12, 2), discAmount)
-      .query('INSERT INTO Sales(CashierId,Total,Paid,Balance,PaymentMethod,Discount) OUTPUT inserted.Id VALUES(@c,@t,@p,@b,@m,@d)')).recordset[0].Id;
+      .input('ph', sql.NVarChar(20), cleanPhone)
+      .query('INSERT INTO Sales(CashierId,Total,Paid,Balance,PaymentMethod,Discount,CustomerPhone) OUTPUT inserted.Id VALUES(@c,@t,@p,@b,@m,@d,@ph)')).recordset[0].Id;
     
     const invoiceNo = 'INV-' + String(sale).padStart(6, '0');
     await new sql.Request(tx).input('i', sql.NVarChar, invoiceNo).input('id', sql.Int, sale).query('UPDATE Sales SET InvoiceNo=@i WHERE Id=@id');
@@ -117,10 +121,11 @@ handle('sales:checkout', ALL, async ({ lines, paid, paymentMethod, billDiscount,
         .query('INSERT INTO SaleItems(SaleId,ItemId,BatchId,ItemName,Qty,UnitPrice,CostPrice,DiscountPct,LineTotal) VALUES(@s,@i,@bid,@n,@q,@u,@cp,@d,@t)');
     await tx.commit();
     const st = await getSettings();
-    return {
+    const salePayload = {
       invoiceNo,
       createdAt: new Date().toISOString(),
       cashier: ctx.session.fullName,
+      customerPhone: cleanPhone,
       lines: out,
       subtotal,
       discount: discAmount,
@@ -142,7 +147,28 @@ handle('sales:checkout', ALL, async ({ lines, paid, paymentMethod, billDiscount,
         receiptAutoPrint: st.receiptAutoPrint !== '0' ? '1' : '0'
       }
     };
+
+    // Send SMS receipt automatically if customerPhone provided & SMS gateway enabled (never blocks sale!)
+    let smsStatus = null;
+    if (cleanPhone && st.smsEnabled === '1') {
+      try {
+        const msg = buildBillSmsMessage(salePayload, salePayload.shopSettings.shopName);
+        smsStatus = await sendSms(cleanPhone, msg, st);
+      } catch (smsErr) {
+        smsStatus = { sent: false, error: smsErr.message };
+      }
+    }
+    salePayload.smsStatus = smsStatus;
+    return salePayload;
   } catch (e) { await tx.rollback().catch(() => {}); throw e; }
+});
+
+handle('sms:sendBill', ALL, async ({ phone, sale }) => {
+  if (!phone || !phone.trim()) throw new Error('Customer phone number is required');
+  if (!sale) throw new Error('Sale details are required');
+  const st = await getSettings();
+  const msg = buildBillSmsMessage(sale, st.shopName || 'Amectar Bookshop');
+  return await sendSms(phone.trim(), msg, { ...st, smsEnabled: '1' });
 });
 
 /* ==========================================================================

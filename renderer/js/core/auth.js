@@ -250,6 +250,7 @@ $('#logout').onclick = async () => {
   me = null;
   cart = [];
   clearInterval(poll);
+  if (typeof clearBirthdaySystem === 'function') clearBirthdaySystem();
   screen('login');
 };
 
@@ -293,6 +294,7 @@ const SYSTEM_MODULES = [
   { key: 'reports', name: 'Financial & Sales Reports', desc: 'Daily revenue, item-wise sales and cashier performance', icon: ICON.reports },
   { key: 'receipts', name: 'Receipt Settings', desc: 'Thermal printer 58mm/80mm format, header & footer design', icon: ICON.receipts },
   { key: 'backup', name: 'Database Backup', desc: 'Hourly automated backups, custom storage path & manual snapshot', icon: ICON.backup },
+  { key: 'birthdays', name: 'Staff Birthdays', desc: 'Birthday wishes, 3 PM cake reminders & celebration previews', icon: ICON.birthdays },
   { key: 'help', name: 'User Guide & Help', desc: 'Step-by-step cashier tutorials, shortcuts & operations guide', icon: ICON.help }
 ];
 
@@ -311,7 +313,7 @@ function userHasPerm(k) {
     return list.includes(k.toLowerCase());
   }
   // Role defaults when no custom permissions are set
-  if (me.role === M) return ['dashboard', 'pos', 'items', 'discounts', 'grn', 'reports', 'receipts', 'backup'].includes(k);
+  if (me.role === M) return ['dashboard', 'pos', 'items', 'discounts', 'grn', 'reports', 'receipts', 'backup', 'birthdays'].includes(k);
   if (me.role === C) return ['pos', 'dashboard'].includes(k);
   return false;
 }
@@ -407,6 +409,7 @@ function startApp() {
   }
   shell();
   banner();
+  if (typeof initBirthdaySystem === 'function') initBirthdaySystem();
   $('#nav').onclick = e => {
     const b = e.target.closest('button');
     if (b) go(b.dataset.t);

@@ -1620,10 +1620,10 @@ input:focus, select:focus, textarea:focus {
   box-shadow: 0 2px 10px var(--brand-glow);
 }
 
-/* Catalog Grid: Exactly 5 items per line */
+/* Catalog Grid: Exactly 4 items per line */
 .pos-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   overflow-y: auto;
   overflow-x: hidden;
@@ -1636,14 +1636,14 @@ input:focus, select:focus, textarea:focus {
 
 @media (max-width: 1400px) {
   .pos-grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
   }
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 960px) {
   .pos-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
   }
 }
@@ -4005,11 +4005,13 @@ tfoot td {
   font: inherit;
 }
 
-.batch-pick-card:hover {
+.batch-pick-card:hover,
+.batch-pick-card.active {
   border-color: var(--brand);
   background: var(--brand-light);
   transform: translateY(-1px);
-  box-shadow: 0 4px 14px var(--brand-glow);
+  box-shadow: 0 4px 14px var(--brand-glow), 0 0 0 2px rgba(99, 102, 241, 0.25);
+  outline: none;
 }
 
 .batch-pick-num {
@@ -4218,6 +4220,341 @@ button, .btn, .item-tile, .category-chip, .pay-method-btn, .quick-cash-btn, .qty
   color: #ef4444;
   border-color: rgba(239, 68, 68, 0.25);
 }
+
+/* ==========================================================================
+   BIRTHDAY SURPRISE MODAL, ANIMATED CAKE, CONFETTI & 3 PM GLOBAL BANNER
+   ========================================================================== */
+.bday-modal-backdrop {
+  background: radial-gradient(circle at center, rgba(139, 92, 246, 0.35), rgba(15, 23, 42, 0.78)) !important;
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+  z-index: 9999 !important;
+}
+
+.bday-confetti-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+}
+
+.bday-confetti-piece {
+  position: absolute;
+  top: -20px;
+  border-radius: 3px;
+  opacity: 0.92;
+  animation: bdayConfettiFall linear infinite;
+}
+
+@keyframes bdayConfettiFall {
+  0% { transform: translateY(-20px) rotate(0deg); opacity: 1; }
+  100% { transform: translateY(105vh) rotate(540deg); opacity: 0.25; }
+}
+
+.bday-floating-balloons {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.bday-balloon {
+  position: absolute;
+  font-size: 34px;
+  animation: bdayFloat 5s ease-in-out infinite;
+  filter: drop-shadow(0 8px 14px rgba(0,0,0,0.2));
+}
+
+.bday-balloon.b1 { left: 8%; top: 20%; animation-delay: 0s; }
+.bday-balloon.b2 { right: 10%; top: 18%; animation-delay: 0.8s; }
+.bday-balloon.b3 { left: 15%; bottom: 18%; animation-delay: 1.4s; }
+.bday-balloon.b4 { right: 14%; bottom: 20%; animation-delay: 0.4s; }
+.bday-balloon.b5 { left: 26%; top: 10%; animation-delay: 1.8s; }
+.bday-balloon.b6 { right: 25%; bottom: 12%; animation-delay: 2.2s; }
+
+@keyframes bdayFloat {
+  0%, 100% { transform: translateY(0px) rotate(-4deg); }
+  50% { transform: translateY(-22px) rotate(5deg); }
+}
+
+.bday-surprise-card {
+  position: relative;
+  z-index: 2;
+  width: min(500px, 92vw);
+  padding: 32px 28px 26px;
+  border-radius: 26px;
+  background: var(--bg-card);
+  border: 2px solid rgba(236, 72, 153, 0.45);
+  box-shadow: 0 25px 70px rgba(236, 72, 153, 0.28), 0 0 0 6px rgba(139, 92, 246, 0.14);
+  text-align: center;
+  animation: bdayCardPop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes bdayCardPop {
+  0% { opacity: 0; transform: scale(0.75) translateY(24px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.bday-preview-tag {
+  display: inline-block;
+  margin-bottom: 10px;
+  padding: 3px 10px;
+  border-radius: 99px;
+  background: rgba(99, 102, 241, 0.15);
+  color: var(--brand);
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+}
+
+/* Cute Animated CSS Cake */
+.bday-cake-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 4px auto 14px;
+}
+
+.bday-candles {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  margin-bottom: -2px;
+}
+
+.bday-candle {
+  width: 8px;
+  height: 22px;
+  border-radius: 4px 4px 0 0;
+  background: repeating-linear-gradient(45deg, #f472b6, #f472b6 4px, #fde68a 4px, #fde68a 8px);
+  position: relative;
+}
+
+.bday-candle.tall {
+  height: 28px;
+}
+
+.bday-flame {
+  position: absolute;
+  top: -13px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 9px;
+  height: 13px;
+  border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+  background: radial-gradient(circle at 50% 70%, #fffbeb, #fbbf24 55%, #f97316);
+  box-shadow: 0 0 12px #fbbf24;
+  animation: bdayFlameFlicker 0.65s ease-in-out infinite alternate;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+.bday-flame.blown {
+  opacity: 0;
+  transform: translateX(-50%) scale(0.2);
+}
+
+@keyframes bdayFlameFlicker {
+  0% { transform: translateX(-50%) scale(1) rotate(-3deg); }
+  100% { transform: translateX(-50%) scale(1.12, 0.94) rotate(4deg); }
+}
+
+.bday-cake-top {
+  width: 78px;
+  height: 18px;
+  border-radius: 10px 10px 4px 4px;
+  background: linear-gradient(180deg, #fbcfe8, #f472b6);
+  border-bottom: 4px solid #fff1f2;
+}
+
+.bday-cake-mid {
+  width: 106px;
+  height: 22px;
+  border-radius: 8px 8px 4px 4px;
+  background: linear-gradient(180deg, #fda4af, #ec4899);
+  border-bottom: 4px solid #fef3c7;
+}
+
+.bday-cake-base {
+  width: 132px;
+  height: 24px;
+  border-radius: 8px 8px 6px 6px;
+  background: linear-gradient(180deg, #c4b5fd, #8b5cf6);
+}
+
+.bday-cake-plate {
+  width: 156px;
+  height: 7px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.4);
+  margin-top: 2px;
+}
+
+.bday-pill-tag {
+  display: inline-block;
+  padding: 4px 14px;
+  border-radius: 99px;
+  background: linear-gradient(135deg, rgba(236, 72, 153, 0.14), rgba(139, 92, 246, 0.14));
+  border: 1px solid rgba(236, 72, 153, 0.35);
+  color: #ec4899;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.7px;
+  margin-bottom: 10px;
+}
+
+.bday-hero-title {
+  margin: 0 0 8px;
+  font-size: 27px;
+  font-weight: 900;
+  background: linear-gradient(135deg, #ec4899 0%, #8b5cf6 55%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.bday-hero-sub {
+  margin: 0 0 14px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.bday-wish-quote {
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: var(--bg-card-subtle);
+  border: 1px dashed rgba(236, 72, 153, 0.4);
+  font-size: 12.5px;
+  color: var(--text-main);
+  margin-bottom: 18px;
+}
+
+.bday-card-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bday-btn-wish {
+  background: linear-gradient(135deg, #f59e0b, #ec4899);
+  color: #fff;
+  border: none;
+  font-weight: 800;
+  padding: 10px 18px;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px rgba(236, 72, 153, 0.3);
+}
+
+.bday-btn-close {
+  background: linear-gradient(135deg, #8b5cf6, #6366f1);
+  color: #fff;
+  border: none;
+  font-weight: 800;
+  padding: 10px 20px;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.3);
+}
+
+/* Global 3:00 PM Afternoon Birthday Banner (Visible across ALL pages) */
+.bday-afternoon-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 18px;
+  background: linear-gradient(90deg, #ec4899 0%, #8b5cf6 52%, #f59e0b 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 20px rgba(236, 72, 153, 0.28);
+  animation: bdayBannerSlide 0.4s ease;
+  z-index: 40;
+  flex-shrink: 0;
+}
+
+@keyframes bdayBannerSlide {
+  from { opacity: 0; transform: translateY(-12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.bday-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bday-banner-icon {
+  font-size: 26px;
+  animation: bdayFloat 2.4s ease-in-out infinite;
+}
+
+.bday-banner-title {
+  font-size: 14px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bday-banner-sub {
+  font-size: 11.5px;
+  opacity: 0.92;
+}
+
+.bday-banner-preview-pill {
+  font-size: 9.5px;
+  font-weight: 900;
+  background: rgba(255, 255, 255, 0.24);
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+.bday-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bday-banner-btn {
+  border: none;
+  border-radius: 99px;
+  padding: 6px 13px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.94);
+  color: #be185d;
+  transition: transform 0.12s ease;
+}
+
+.bday-banner-btn:hover {
+  transform: scale(1.04);
+}
+
+.bday-banner-btn.wait {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.bday-banner-close {
+  border: none;
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.bday-admin-preview-card {
+  border: 1.5px solid rgba(236, 72, 153, 0.35) !important;
+  background: radial-gradient(ellipse at top left, rgba(236, 72, 153, 0.08), transparent 70%), var(--bg-card) !important;
+}
+
 
 
 

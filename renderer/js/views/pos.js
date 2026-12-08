@@ -242,6 +242,12 @@ async function vPos() {
             </div>
           </div>
 
+          <!-- Optional Customer Phone for SMS Bill -->
+          <div style="display:flex; align-items:center; gap:8px; padding:6px 10px; border-radius:10px; background:var(--bg-card-subtle); border:1px solid var(--border-card);">
+            <span style="font-size:15px;" title="Send SMS Receipt">📩</span>
+            <input id="posCustomerPhone" type="tel" inputmode="tel" placeholder="Customer Phone (Optional: 07X...)" style="flex:1; height:32px; font-size:12.5px; border:none; background:transparent; padding:0; font-weight:700;">
+          </div>
+
           <!-- Complete Sale Button -->
           <button id="pay" class="btn btn-primary btn-block">
             ✓ ${t('checkout')}
@@ -533,17 +539,18 @@ async function vPos() {
     if (!it) return;
     const isService = !!(it.IsService || it.ItemType === 'Service');
 
-    const pushBatchToCart = (chosenBatch) => {
+    const pushBatchToCart = (chosenBatch, addQty = 1) => {
       const batchId = chosenBatch ? chosenBatch.Id : null;
       const batchNo = chosenBatch ? chosenBatch.BatchNo : null;
       const unitPrice = chosenBatch ? +chosenBatch.SellingPrice : +it.Price;
       const availStock = chosenBatch ? chosenBatch.RemainingQty : it.Stock;
+      const qAdd = Math.max(1, parseInt(addQty, 10) || 1);
 
       const l = cart.find(c => c.id === id && (c.batchId || null) === batchId);
-      if (!isService && (l ? l.qty : 0) + 1 > availStock) return toast(t('notEnough'), 1);
+      if (!isService && (l ? l.qty : 0) + qAdd > availStock) return toast(t('notEnough'), 1);
 
       if (l) {
-        l.qty++;
+        l.qty += qAdd;
       } else {
         const promo = getItemActiveDiscount(it, activeDiscounts);
         cart.push({
@@ -552,7 +559,7 @@ async function vPos() {
           batchNo,
           name: it.Name,
           price: unitPrice,
-          qty: 1,
+          qty: qAdd,
           disc: promo ? promo.pct : 0,
           promoName: promo ? `${promo.icon} ${promo.name}` : null,
           stock: availStock,
@@ -565,7 +572,7 @@ async function vPos() {
     const batches = (!isService && Array.isArray(it.batches)) ? it.batches : [];
     const distinctPrices = new Set(batches.map(b => +b.SellingPrice));
     if (batches.length > 1 && distinctPrices.size > 1) {
-      showBatchPickerModal(it, batches, pushBatchToCart);
+      showBatchPickerModal(it, batches, pushBatchToCart, cart);
       return;
     }
     pushBatchToCart(batches.length >= 1 ? batches[0] : null);
@@ -658,6 +665,7 @@ async function vPos() {
     }
 
     const disc = getDiscount();
+    const customerPhone = ($('#posCustomerPhone')?.value || '').trim();
 
     try {
       const r = await call('sales:checkout', {
@@ -673,8 +681,14 @@ async function vPos() {
         paymentMethod: posPaymentMethod,
         billDiscount: disc,
         splitCash: splitCashVal,
-        splitCard: splitCardVal
+        splitCard: splitCardVal,
+        customerPhone
       });
+      if (r.smsStatus?.sent) {
+        toast(`📩 SMS receipt sent to ${customerPhone}!`);
+      } else if (r.smsStatus && r.smsStatus.error) {
+        toast(`Sale saved, but SMS failed: ${r.smsStatus.error}`, 1);
+      }
       cart = [];
       receipt(r);
       vPos();
@@ -735,14 +749,41 @@ async function vPos() {
     }
   };
 
+  $('#lines').oninput = e => {
+    const { i, f } = e.target.dataset;
+    if (i == null) return;
+    const l = cart[i];
+    if (!l) return;
+    if (f === 'qty') {
+      const raw = parseInt(e.target.value, 10);
+      if (!isNaN(raw)) {
+        if (!l.isService && raw > l.stock) {
+          e.target.value = l.stock;
+          l.qty = l.stock;
+          toast(t('notEnough') + ` (Max: ${l.stock})`, 1);
+        } else {
+          l.qty = Math.max(1, raw);
+        }
+        const card = e.target.closest('.cart-line-card');
+        const totEl = card?.querySelector('.cart-line-total');
+        if (totEl) totEl.textContent = `LKR ${(l.price * l.qty * (1 - (l.disc || 0) / 100)).toFixed(2)}`;
+        $('#posSubtot').textContent = fmt(getSubtotal());
+        $('#tot').textContent = fmt(getTotal());
+        calcBal();
+      }
+    }
+  };
+
   $('#lines').onchange = e => {
     const { i, f } = e.target.dataset;
     if (i == null) return;
     const l = cart[i];
     if (!l) return;
     const v = Math.max(f === 'qty' ? 1 : 0, parseFloat(e.target.value) || 0);
-    if (f === 'qty') l.qty = l.isService ? Math.floor(v) : Math.min(Math.floor(v), l.stock);
-    else l.disc = Math.min(v, 100);
+    if (f === 'qty') {
+      if (!l.isService && Math.floor(v) > l.stock) toast(t('notEnough') + ` (Max: ${l.stock})`, 1);
+      l.qty = l.isService ? Math.floor(v) : Math.min(Math.floor(v), l.stock);
+    } else l.disc = Math.min(v, 100);
     drawCart();
   };
 
@@ -1079,7 +1120,7 @@ async function vPos() {
       if (!visible.length) return;
 
       const gridEl = $('#grid');
-      const cols = (window.innerWidth <= 1100 ? 4 : 5);
+      const cols = (window.innerWidth <= 960 ? 3 : 4);
 
       if (e.key === 'ArrowRight') {
         e.preventDefault();

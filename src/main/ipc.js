@@ -12,6 +12,12 @@ function hasAccess(ch, session, roles) {
   // Super Admin always has full access to everything
   if (session.role === A) return true;
 
+  // users:birthdays is allowed for Store Manager / birthdays permission
+  if (ch === 'users:birthdays') {
+    const perms = session.permissions ? session.permissions.split(',').map(s => s.trim().toLowerCase()) : [];
+    return session.role === M || perms.includes('birthdays') || perms.includes('dashboard');
+  }
+
   // users:* and sub:* are strictly restricted to Super Admin by default
   if (ch.startsWith('users:') || ch.startsWith('sub:')) {
     return false;
@@ -28,7 +34,7 @@ function hasAccess(ch, session, roles) {
   }
 
   // Channel to permission mapping
-  if (ch.startsWith('sales:')) return userPerms.includes('pos');
+  if (ch.startsWith('sales:') || ch === 'sms:sendBill') return userPerms.includes('pos');
   if (ch.startsWith('dashboard:')) return userPerms.includes('dashboard');
   if (ch.startsWith('discounts:')) {
     if (ch === 'discounts:active') return userPerms.includes('pos') || userPerms.includes('discounts') || userPerms.includes('items');

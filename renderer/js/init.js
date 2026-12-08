@@ -9,6 +9,7 @@ const TABS = {
   receipts: [vReceiptSettings, null],
   backup: [vBackup, null],
   users: [vUsers, null],
+  birthdays: [vBirthdays, null],
   subs: [vSubs, null],
   help: [vHelp, null]
 };

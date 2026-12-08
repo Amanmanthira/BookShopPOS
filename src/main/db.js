@@ -35,6 +35,8 @@ async function initDb() {
       ALTER TABLE Sales ADD PaymentMethod NVARCHAR(20) NOT NULL DEFAULT 'Cash';
     IF COL_LENGTH('Sales', 'Discount') IS NULL
       ALTER TABLE Sales ADD Discount DECIMAL(12,2) NOT NULL DEFAULT 0;
+    IF COL_LENGTH('Sales', 'CustomerPhone') IS NULL
+      ALTER TABLE Sales ADD CustomerPhone NVARCHAR(20) NULL;
     IF COL_LENGTH('Items', 'ImageUrl') IS NULL
       ALTER TABLE Items ADD ImageUrl NVARCHAR(500) NULL;
     IF COL_LENGTH('Items', 'ItemType') IS NULL
@@ -51,6 +53,10 @@ async function initDb() {
       ALTER TABLE GRNItems ADD SellingPrice DECIMAL(12,2) NULL;
     IF COL_LENGTH('Users', 'Permissions') IS NULL
       ALTER TABLE Users ADD Permissions NVARCHAR(500) NULL;
+    IF COL_LENGTH('Users', 'BirthDate') IS NULL
+      ALTER TABLE Users ADD BirthDate DATE NULL;
+    IF COL_LENGTH('Users', 'Gender') IS NULL
+      ALTER TABLE Users ADD Gender NVARCHAR(16) NULL;
     IF OBJECT_ID('SubscriptionCodes','U') IS NULL
       CREATE TABLE SubscriptionCodes(Code NVARCHAR(50) PRIMARY KEY, Months INT NOT NULL DEFAULT 1, UsedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME(), Period NVARCHAR(10) NOT NULL, UsedBy NVARCHAR(100) NOT NULL, Note NVARCHAR(200) NULL);
     UPDATE Settings SET [Value] = 'Commercial Bank' WHERE [Key] = 'bankName';
@@ -68,22 +74,34 @@ async function initDb() {
     IF NOT EXISTS (SELECT 1 FROM Categories)
     BEGIN
       INSERT INTO Categories(Name, Icon) VALUES
-      ('Stationery', '✏️'),
-      ('Books', '📚'),
-      ('Toys & Keytags', '🧸'),
-      ('Photocopy & Print', '🖨️'),
-      ('Lamination & Binding', '📑'),
-      ('Typing & Services', '⌨️'),
-      ('Paper & Files', '📁'),
-      ('Gift Items & Art', '🎁'),
-      ('Mobile Reloads & Bills', '📱'),
-      ('General', '🌟');
+      (N'Stationery', N'✏️'),
+      (N'Books', N'📚'),
+      (N'Toys & Keytags', N'🧸'),
+      (N'Photocopy & Print', N'🖨️'),
+      (N'Lamination & Binding', N'📑'),
+      (N'Typing & Services', N'⌨️'),
+      (N'Paper & Files', N'📁'),
+      (N'Gift Items & Art', N'🎨'),
+      (N'Mobile Reloads & Bills', N'📱'),
+      (N'General', N'🌟');
     END;
 
+    -- Repair any legacy non-Unicode corrupted category icons (e.g. '??', '???')
+    UPDATE Categories SET Icon = N'✏️' WHERE Name = N'Stationery' AND (Icon IS NULL OR Icon LIKE '%?%' OR Icon = N'📦');
+    UPDATE Categories SET Icon = N'📚' WHERE Name = N'Books' AND (Icon IS NULL OR Icon LIKE '%?%');
+    UPDATE Categories SET Icon = N'🧸' WHERE Name = N'Toys & Keytags' AND (Icon IS NULL OR Icon LIKE '%?%' OR Icon = N'📦');
+    UPDATE Categories SET Icon = N'🖨️' WHERE Name = N'Photocopy & Print' AND (Icon IS NULL OR Icon LIKE '%?%' OR Icon = N'📦');
+    UPDATE Categories SET Icon = N'📑' WHERE Name = N'Lamination & Binding' AND (Icon IS NULL OR Icon LIKE '%?%' OR Icon = N'📦');
+    UPDATE Categories SET Icon = N'⌨️' WHERE Name = N'Typing & Services' AND (Icon IS NULL OR Icon LIKE '%?%' OR Icon = N'📦');
+    UPDATE Categories SET Icon = N'📁' WHERE Name = N'Paper & Files' AND (Icon IS NULL OR Icon LIKE '%?%' OR Icon = N'📦');
+    UPDATE Categories SET Icon = N'🎨' WHERE Name = N'Gift Items & Art' AND (Icon IS NULL OR Icon LIKE '%?%' OR Icon = N'📦');
+    UPDATE Categories SET Icon = N'📱' WHERE Name = N'Mobile Reloads & Bills' AND (Icon IS NULL OR Icon LIKE '%?%' OR Icon = N'📦');
+    UPDATE Categories SET Icon = N'🌟' WHERE Name = N'General' AND (Icon IS NULL OR Icon LIKE '%?%' OR Icon = N'📦' OR Icon = N'📖');
+
     -- Ensure Mobile Reloads category and default service item exist
-    IF NOT EXISTS (SELECT 1 FROM Categories WHERE Name = 'Mobile Reloads & Bills')
+    IF NOT EXISTS (SELECT 1 FROM Categories WHERE Name = N'Mobile Reloads & Bills')
     BEGIN
-      INSERT INTO Categories(Name, Icon) VALUES('Mobile Reloads & Bills', '📱');
+      INSERT INTO Categories(Name, Icon) VALUES(N'Mobile Reloads & Bills', N'📱');
     END;
 
     IF NOT EXISTS (SELECT 1 FROM Items WHERE Barcode = 'SRV-RELOAD' OR Name LIKE '%Mobile Reload%')
@@ -94,7 +112,7 @@ async function initDb() {
 
     -- Sync any existing distinct categories from Items table
     INSERT INTO Categories(Name, Icon)
-    SELECT DISTINCT LTRIM(RTRIM(Category)), '📦'
+    SELECT DISTINCT LTRIM(RTRIM(Category)), N'📦'
     FROM Items
     WHERE Category IS NOT NULL AND LTRIM(RTRIM(Category)) <> ''
       AND LTRIM(RTRIM(Category)) NOT IN (SELECT Name FROM Categories);

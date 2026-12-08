@@ -116,6 +116,21 @@ function userEditModal(u = {}) {
         <input name="password" type="password" minlength="${isEdit ? '0' : '6'}" ${isEdit ? '' : 'required'} placeholder="${isEdit ? 'Leave blank to keep current password' : 'Enter login password'}">
       </label>
 
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
+        <label class="field-wrap">
+          <span class="field-label">🎂 Birthday (Optional)</span>
+          <input name="birthDate" type="date" value="${u.BirthDate ? (u.BirthDate instanceof Date ? u.BirthDate.toISOString().slice(0, 10) : String(u.BirthDate).slice(0, 10)) : ''}">
+        </label>
+        <label class="field-wrap">
+          <span class="field-label">🎀 Birthday Greeting Style (Optional)</span>
+          <select name="gender">
+            <option value="" ${!u.Gender ? 'selected' : ''}>✨ Auto / Birthday Star</option>
+            <option value="Girl" ${u.Gender === 'Girl' ? 'selected' : ''}>👧 Birthday Girl</option>
+            <option value="Boy" ${u.Gender === 'Boy' ? 'selected' : ''}>👦 Birthday Boy</option>
+          </select>
+        </label>
+      </div>
+
       <!-- Granular System Permissions Section -->
       <div class="perms-container">
         <div class="perms-header">
@@ -208,13 +223,18 @@ function userEditModal(u = {}) {
         role: fd.get('role'),
         active: fd.get('active') === 'Yes',
         password: pwd || undefined,
-        permissions: selectedPerms
+        permissions: selectedPerms,
+        birthDate: fd.get('birthDate') || null,
+        gender: fd.get('gender') || null
       });
       if (isEdit && me && me.id === u.Id) {
         me.fullName = fd.get('fullName');
         me.role = fd.get('role');
         me.permissions = selectedPerms;
+        me.birthDate = fd.get('birthDate') || null;
+        me.gender = fd.get('gender') || null;
         shell();
+        if (typeof initBirthdaySystem === 'function') initBirthdaySystem();
       }
       m.close();
       toast('User and permissions saved successfully!');
@@ -269,7 +289,7 @@ async function vUsers() {
                     </div>
                     <div>
                       <div style="font-weight:800; color:var(--text-main); font-size:13.5px;">${esc(u.Username)}</div>
-                      <div class="muted small">${esc(u.FullName)}</div>
+                      <div class="muted small">${esc(u.FullName)} ${u.BirthDate ? `· 🎂 ${String(u.BirthDate).slice(5, 10)}` : ''}</div>
                     </div>
                   </div>
                 </td>
@@ -320,6 +340,140 @@ async function vUsers() {
       return;
     }
   };
+}
+
+/* ==========================================================================
+   VIEW: STAFF BIRTHDAYS & CELEBRATIONS (SIDEBAR SECTION)
+   ========================================================================== */
+async function vBirthdays() {
+  const staff = await call('users:birthdays').catch(() => []);
+  const withBday = staff.filter(u => !!u.BirthDate).map(u => ({
+    ...u,
+    daysLeft: daysUntilBirthday(u.BirthDate),
+    isToday: isTodayBirthday(u.BirthDate)
+  })).sort((a, b) => (a.daysLeft ?? 999) - (b.daysLeft ?? 999));
+
+  const todayList = withBday.filter(u => u.isToday);
+  const upcomingList = withBday.filter(u => !u.isToday && u.daysLeft <= 30);
+  const samplePreviewUser = todayList[0] || withBday[0] || { FullName: 'Dilani Perera', Gender: 'Girl' };
+
+  const fmtBday = (bd) => {
+    const p = parseBirthMonthDay(bd);
+    if (!p) return '—';
+    const d = new Date(2000, p.month - 1, p.day);
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  };
+
+  $('#view').innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; flex-wrap:wrap; gap:12px;">
+      <div>
+        <h2 style="margin:0; font-size:22px; font-weight:800;">🎂 Staff Birthdays &amp; Celebrations</h2>
+        <span class="muted small">Automatic login birthday surprise wish &amp; 3:00 PM cake reminder across all screens</span>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-secondary" id="btnPreviewBdayModal">🎁 Preview Surprise Wish</button>
+        <button type="button" class="btn btn-primary" id="btnPreviewBdayBanner">🍰 Preview 3 PM Banner</button>
+      </div>
+    </div>
+
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:20px;">
+      <div class="panel-card" style="border-left:4px solid #ec4899;">
+        <span class="muted small" style="text-transform:uppercase; font-weight:800;">🎉 Today's Birthdays</span>
+        <h3 style="margin:6px 0 2px; font-size:26px; font-weight:900; color:#ec4899;">${todayList.length}</h3>
+        <small class="muted">${todayList.length ? todayList.map(u => esc(getFirstName(u))).join(', ') : 'No staff birthday today'}</small>
+      </div>
+      <div class="panel-card" style="border-left:4px solid #8b5cf6;">
+        <span class="muted small" style="text-transform:uppercase; font-weight:800;">📅 Next 30 Days</span>
+        <h3 style="margin:6px 0 2px; font-size:26px; font-weight:900; color:#8b5cf6;">${upcomingList.length}</h3>
+        <small class="muted">Upcoming celebrations</small>
+      </div>
+      <div class="panel-card" style="border-left:4px solid #10b981;">
+        <span class="muted small" style="text-transform:uppercase; font-weight:800;">👥 Birthdays Recorded</span>
+        <h3 style="margin:6px 0 2px; font-size:26px; font-weight:900; color:#10b981;">${withBday.length} / ${staff.length}</h3>
+        <small class="muted">Active staff with birthdates</small>
+      </div>
+    </div>
+
+    <div class="panel-card bday-admin-preview-card" style="margin-bottom:20px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <div>
+          <h3 style="margin:0; font-size:16px; font-weight:800;">✨ Live Birthday Experience Preview</h3>
+          <small class="muted">Test how the Login Surprise Wish and 3:00 PM Global Banner look for any staff member</small>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <select id="bdayPreviewUserSel" style="min-width:200px;">
+            ${staff.map(u => `<option value="${u.Id}">${esc(u.FullName)} (${u.Gender === 'Girl' ? 'Birthday Girl' : u.Gender === 'Boy' ? 'Birthday Boy' : 'Birthday Star'})</option>`).join('')}
+            <option value="demo-girl">Sample: Dilani (Birthday Girl)</option>
+            <option value="demo-boy">Sample: Kasun (Birthday Boy)</option>
+          </select>
+          <button type="button" class="btn btn-sm btn-secondary" id="btnTestModalSel">🎁 Test Surprise Modal</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btnTestBannerSel">🍰 Test 3 PM Banner</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="table-card">
+      <table>
+        <thead>
+          <tr>
+            <th>Staff Member</th>
+            <th>Role</th>
+            <th>Birthday</th>
+            <th>Greeting Style</th>
+            <th>Countdown</th>
+            <th style="text-align:right;">Quick Preview</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${staff.map(u => {
+            const dLeft = u.BirthDate ? daysUntilBirthday(u.BirthDate) : null;
+            const today = u.BirthDate ? isTodayBirthday(u.BirthDate) : false;
+            return `
+              <tr>
+                <td><b>${esc(u.FullName)}</b> <small class="muted">@${esc(u.Username)}</small></td>
+                <td><span class="pill info">${t(u.Role)}</span></td>
+                <td>${u.BirthDate ? `<b>🎂 ${fmtBday(u.BirthDate)}</b>` : '<span class="muted">Not set</span>'}</td>
+                <td>${u.Gender === 'Girl' ? '👧 Birthday Girl' : u.Gender === 'Boy' ? '👦 Birthday Boy' : '✨ Birthday Star'}</td>
+                <td>
+                  ${today ? `<span class="pill ok" style="background:rgba(236,72,153,0.14); color:#ec4899; font-weight:800;">🎉 TODAY!</span>` :
+                    (dLeft !== null ? `<span class="muted" style="font-weight:700;">In ${dLeft} day${dLeft === 1 ? '' : 's'}</span>` : '<span class="muted">—</span>')}
+                </td>
+                <td style="text-align:right;">
+                  <button type="button" class="btn btn-sm btn-ghost btn-row-bday-wish" data-uid="${u.Id}">🎁 Wish</button>
+                  <button type="button" class="btn btn-sm btn-ghost btn-row-bday-banner" data-uid="${u.Id}">🍰 Banner</button>
+                </td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  const getSelectedPreviewUser = () => {
+    const val = $('#bdayPreviewUserSel')?.value;
+    if (val === 'demo-girl') return { FullName: 'Dilani Perera', Gender: 'Girl' };
+    if (val === 'demo-boy') return { FullName: 'Kasun Silva', Gender: 'Boy' };
+    return staff.find(x => String(x.Id) === String(val)) || samplePreviewUser;
+  };
+
+  $('#btnPreviewBdayModal').onclick = () => showBirthdaySurpriseModal(samplePreviewUser, true);
+  $('#btnPreviewBdayBanner').onclick = () => showBirthdayAfternoonBanner(samplePreviewUser, true);
+  $('#btnTestModalSel').onclick = () => showBirthdaySurpriseModal(getSelectedPreviewUser(), true);
+  $('#btnTestBannerSel').onclick = () => showBirthdayAfternoonBanner(getSelectedPreviewUser(), true);
+
+  document.querySelectorAll('.btn-row-bday-wish').forEach(b => {
+    b.onclick = () => {
+      const u = staff.find(x => x.Id === +b.dataset.uid);
+      if (u) showBirthdaySurpriseModal(u, true);
+    };
+  });
+  document.querySelectorAll('.btn-row-bday-banner').forEach(b => {
+    b.onclick = () => {
+      const u = staff.find(x => x.Id === +b.dataset.uid);
+      if (u) showBirthdayAfternoonBanner(u, true);
+    };
+  });
 }
 
 /* ==========================================================================
@@ -768,271 +922,167 @@ async function vSubs() {
 async function vHelp() {
   const isSi = lang === 'si';
 
+  const card = (emoji, titleEn, titleSi, bodyHtml, accent = 'var(--brand)') => `
+    <div class="table-card" style="padding:20px 22px; border-left:4px solid ${accent};">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;">
+        <span style="font-size:26px; line-height:1;">${emoji}</span>
+        <h3 style="margin:0; font-size:17.5px; font-weight:900; color:var(--text-main);">${isSi ? titleSi : titleEn}</h3>
+      </div>
+      ${bodyHtml}
+    </div>
+  `;
+
   $('#view').innerHTML = `
-    <div style="max-width:1100px; margin:0 auto; padding-bottom:50px;">
-      <!-- Header Banner with In-Page Language Toggle Switcher -->
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px; margin-bottom:24px; background:linear-gradient(135deg, rgba(79,70,229,0.1) 0%, rgba(124,58,237,0.12) 100%); padding:22px 26px; border-radius:16px; border:1px solid rgba(99,102,241,0.25);">
-        <div>
-          <div style="display:flex; align-items:center; gap:12px;">
-            <span style="font-size:32px;">📖</span>
-            <div>
-              <h2 style="margin:0; font-size:24px; font-weight:900; color:var(--text-main);">
-                ${isSi ? 'පොත්හල් සහ සේවා POS පද්ධති මාර්ගෝපදේශය' : 'BookShop & Services POS User Guide'}
-              </h2>
-              <span class="muted" style="display:block; margin-top:4px; font-size:13px;">
-                ${isSi ? 'අයකැමි කාර්යයන්, ෆොටෝකොපි/මුද්‍රණ ගණකය, බාර්කෝඩ් සහ තොග කළමනාකරණය' : 'Complete operational guide for cashier billing, print/copy services & stock management'}
-              </span>
-            </div>
+    <div style="max-width:1080px; margin:0 auto; padding-bottom:50px;">
+      <!-- Friendly Header Banner with Working Language Toggle -->
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px; margin-bottom:22px; background:linear-gradient(135deg, rgba(79,70,229,0.12) 0%, rgba(236,72,153,0.10) 100%); padding:22px 26px; border-radius:18px; border:1.5px solid rgba(99,102,241,0.25);">
+        <div style="display:flex; align-items:center; gap:14px;">
+          <span style="font-size:38px;">📖</span>
+          <div>
+            <h2 style="margin:0; font-size:24px; font-weight:900; color:var(--text-main);">
+              ${isSi ? 'සරල POS භාවිත උපදෙස් (ඕනෑම කෙනෙකුට පහසුවෙන්!)' : 'Super Easy BookShop POS Guide'}
+            </h2>
+            <span class="muted" style="display:block; margin-top:4px; font-size:13.5px;">
+              ${isSi ? 'පියවරෙන් පියවර සරලව ඉගෙන ගන්න — කුඩා දරුවෙකුට පවා තේරුම් ගත හැකි ලෙස!' : 'Simple step-by-step guide — easy enough for anyone to learn in 2 minutes!'}
+            </span>
           </div>
         </div>
 
-        <!-- In-Page Language Switcher -->
-        <div style="display:flex; align-items:center; gap:8px; background:var(--bg-card); padding:5px 8px; border-radius:12px; border:1.5px solid var(--border); box-shadow:0 2px 8px rgba(0,0,0,0.06);">
-          <span style="font-size:12px; font-weight:800; color:var(--text-dim); margin-left:6px;">${isSi ? 'භාෂාව මාරු කරන්න:' : 'Language:'}</span>
-          <button type="button" data-lang="en" class="btn btn-sm ${!isSi ? 'btn-primary' : 'btn-ghost'}" style="font-weight:800; padding:6px 14px; border-radius:8px; cursor:pointer;">
-            🇬🇧 English
-          </button>
-          <button type="button" data-lang="si" class="btn btn-sm ${isSi ? 'btn-primary' : 'btn-ghost'}" style="font-weight:800; padding:6px 14px; border-radius:8px; cursor:pointer;">
-            🇱🇰 සිංහල
-          </button>
+        <div style="display:flex; align-items:center; gap:8px; background:var(--bg-card); padding:5px 8px; border-radius:12px; border:1.5px solid var(--border-card);">
+          <span style="font-size:12px; font-weight:800; color:var(--text-dim); margin-left:6px;">${isSi ? 'භාෂාව:' : 'Language:'}</span>
+          <button type="button" data-help-lang="en" class="btn btn-sm ${!isSi ? 'btn-primary' : 'btn-ghost'}">🇬🇧 English</button>
+          <button type="button" data-help-lang="si" class="btn btn-sm ${isSi ? 'btn-primary' : 'btn-ghost'}">🇱🇰 සිංහල</button>
         </div>
       </div>
 
-      <!-- Main Guide Cards Grid -->
-      <div style="display:flex; flex-direction:column; gap:22px;">
+      <div style="display:flex; flex-direction:column; gap:18px;">
 
-        <!-- 1. Keyboard Shortcuts Cheat Sheet -->
-        <div class="table-card" style="padding:22px;">
-          <div style="display:flex; align-items:center; gap:10px; margin-bottom:16px;">
-            <span style="font-size:22px;">⚡</span>
-            <div>
-              <h3 style="margin:0; font-size:18px; font-weight:800;">
-                ${isSi ? 'වේගවත් අයකැමි කෙටිමං යතුරු (Keyboard Shortcuts)' : 'Fast Cashier Keyboard Shortcuts'}
-              </h3>
-              <small class="muted">${isSi ? 'මවුසය රහිතව සම්පූර්ණ විකුණුම් ක්‍රියාවලිය යතුරුපුවරුවෙන්ම සිදුකිරීම සඳහා' : 'Run the entire cashier workflow hands-on without touching the mouse'}</small>
+        <!-- 1. 3-Step Billing -->
+        ${card('🛒', 'How to Make a Bill in 3 Easy Steps', 'පියවර 3කින් පහසුවෙන් බිලක් හදන හැටි', `
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+            <div style="background:var(--bg-card-subtle); padding:14px; border-radius:12px; border:1px solid var(--border-card);">
+              <div style="font-size:15px; font-weight:900; color:var(--brand); margin-bottom:6px;">1️⃣ ${isSi ? 'භාණ්ඩය තෝරන්න' : 'Pick Items'}</div>
+              <p class="muted" style="margin:0; font-size:13px; line-height:1.55;">
+                ${isSi
+                  ? 'තිරයේ ඇති භාණ්ඩය උඩ <b>ටච් / ක්ලික්</b> කරන්න, නැත්නම් බාර්කෝඩ් එක ස්කෑන් කරන්න, නැත්නම් නමේ අකුරක් ටයිප් කරන්න!'
+                  : '<b>Tap or click</b> any product box, <b>scan</b> its barcode, or just type its name to add it to the bill!'}
+              </p>
+            </div>
+            <div style="background:var(--bg-card-subtle); padding:14px; border-radius:12px; border:1px solid var(--border-card);">
+              <div style="font-size:15px; font-weight:900; color:#10b981; margin-bottom:6px;">2️⃣ ${isSi ? 'ගණන සහ මුදල බලන්න' : 'Check Qty & Cash'}</div>
+              <p class="muted" style="margin:0; font-size:13px; line-height:1.55;">
+                ${isSi
+                  ? 'ප්‍රමාණය වෙනස් කිරීමට <b>+</b> හෝ <b>−</b> ඔබන්න. පාරිභෝගිකයා දුන් මුදල (උදා: +500, +1,000 හෝ Exact) ඔබන්න.'
+                  : 'Tap <b>+</b> or <b>−</b> to change quantity. Choose <b>Cash</b>, <b>Card</b>, or <b>Split</b>, then tap <b>+500 / +1,000 / Exact</b> or type the cash given.'}
+              </p>
+            </div>
+            <div style="background:var(--bg-card-subtle); padding:14px; border-radius:12px; border:1px solid var(--border-card);">
+              <div style="font-size:15px; font-weight:900; color:#f59e0b; margin-bottom:6px;">3️⃣ ${isSi ? 'බිල අවසන් කරන්න!' : 'Finish & Print!'}</div>
+              <p class="muted" style="margin:0; font-size:13px; line-height:1.55;">
+                ${isSi
+                  ? '<b>Complete Sale</b> ඔබන්න (හෝ Enter ඔබන්න). ඉතිරි මුදල පෙන්වන අතර රිසිට්පත ඉබේම ප්‍රින්ට් වේ!'
+                  : 'Tap <b>Complete Sale</b> (or press <b>Enter</b>). Your change is shown automatically and the receipt prints right away!'}
+              </p>
             </div>
           </div>
+        `, '#6366f1')}
 
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:12px;">
-            <div style="background:var(--bg-input); padding:14px; border-radius:12px; border:1px solid var(--border);">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <b style="font-size:13.5px; color:var(--text-main);">${isSi ? 'සෙවීම සහ බාර්කෝඩ්' : 'Auto Search / Barcode'}</b>
-                <span class="pill info" style="font-weight:900; font-family:monospace; font-size:12px;">Any Letter / A-Z</span>
-              </div>
-              <small class="muted" style="display:block; font-size:12px; line-height:1.4;">
-                ${isSi ? 'ඕනෑම අකුරක් ඔබන්න — සෙවුම් තීරුව ස්වයංක්‍රීයව ක්‍රියාත්මක වී භාණ්ඩ පෙරා පෙන්වයි. බාර්කෝඩ් ස්කෑනරයද ක්‍රියා කරයි.' : 'Press any letter/number key — instantly searches and filters catalog without touching mouse or F-keys.'}
-              </small>
+        <!-- 2. Touch Screen + Keyboard & Mouse -->
+        ${card('🖐️', 'Using Touch Screen OR Keyboard & Mouse', 'ටච් තිරයෙන් හෝ කීබෝඩ්/මවුස් එකෙන් භාවිතා කරන හැටි', `
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:12px; font-size:13px; line-height:1.6;">
+            <div style="background:var(--bg-card-subtle); padding:13px; border-radius:12px; border:1px solid var(--border-card);">
+              <b>🖐️ ${isSi ? 'ටච් තිරය (Touch POS Mode)' : 'Touch Screen Mode'}</b>
+              <ul style="margin:6px 0 0; padding-left:18px; color:var(--text-muted);">
+                <li>${isSi ? 'බිලේ ඉහළ ඇති <b>🖐️ Touch</b> බොත්තම ඔබා තිරයේම අංක යතුරු (Numpad) ගන්න.' : 'Tap <b>🖐️ Touch</b> at the top of Current Bill to open the big on-screen Numpad.'}</li>
+                <li>${isSi ? 'සෙවීමට කීබෝඩ් එකක් නැත්නම් <b>⌨️</b> ඔබා Touch Keyboard ගන්න.' : 'Tap <b>⌨️</b> inside the search bar to type using the on-screen QWERTY keyboard.'}</li>
+                <li>${isSi ? 'මැද ඇති ඉරෙන් අල්ලා Current Bill කොටස ලොකු/කුඩා කළ හැක!' : 'Drag the center handle left/right to make Current Bill wider or narrower (it remembers your size!).'}</li>
+              </ul>
             </div>
-
-            <div style="background:var(--bg-input); padding:14px; border-radius:12px; border:1px solid var(--border);">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <b style="font-size:13.5px; color:var(--text-main);">${isSi ? 'භාණ්ඩ තෝරා බිලට එක්කිරීම' : 'Select Product & Add'}</b>
-                <span class="pill info" style="font-weight:900; font-family:monospace; font-size:12px;">Arrow Keys + Enter</span>
-              </div>
-              <small class="muted" style="display:block; font-size:12px; line-height:1.4;">
-                ${isSi ? 'ඊතල යතුරු (↑ ↓ ← →) මගින් භාණ්ඩය තෝරා Enter ඔබා බිලට ඇතුළත් කරන්න.' : 'Use Arrow Keys to highlight product in grid, then press Enter to add directly to cart.'}
-              </small>
-            </div>
-
-            <div style="background:var(--bg-input); padding:14px; border-radius:12px; border:1px solid var(--border);">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <b style="font-size:13.5px; color:var(--text-main);">${isSi ? 'වට්ටම සහ ගෙවීම් තේරීම' : 'Discount & Payment Choice'}</b>
-                <span class="pill info" style="font-weight:900; font-family:monospace; font-size:12px;">Enter / Tab</span>
-              </div>
-              <small class="muted" style="display:block; font-size:12px; line-height:1.4;">
-                ${isSi ? 'Enter හෝ Tab ඔබා වට්ටමට යන්න ➔ Enter ඔබා ගෙවීම් ක්‍රමය (Cash, Card, Split) තෝරන්න.' : 'Press Enter on empty search (or Tab) for discount ➔ Enter to advance to payment method.'}
-              </small>
-            </div>
-
-            <div style="background:var(--bg-input); padding:14px; border-radius:12px; border:1px solid var(--border);">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <b style="font-size:13.5px; color:var(--text-main);">${isSi ? 'ගෙවීම් ක්‍රමය (Cash/Card/Split)' : 'Choose Cash, Card, Split'}</b>
-                <span class="pill info" style="font-weight:900; font-family:monospace; font-size:12px;">← / → Arrow Keys</span>
-              </div>
-              <small class="muted" style="display:block; font-size:12px; line-height:1.4;">
-                ${isSi ? 'වම්/දකුණු ඊතල වලින් Cash, Card, Split මාරු කරන්න. Enter ඔබා ලැබුණු මුදලට ගොස් බිල සම්පූර්ණ කරන්න.' : 'Use Left/Right arrows to toggle Cash, Card, Split. Press Enter to tender cash and finish sale.'}
-              </small>
-            </div>
-
-            <div style="background:var(--bg-input); padding:14px; border-radius:12px; border:1px solid var(--border);">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <b style="font-size:13.5px; color:var(--text-main);">${isSi ? 'ෆොටෝකොපි / මුද්‍රණ ගණකය' : 'Copy / Print Calc'}</b>
-                <span class="pill info" style="font-weight:900; font-family:monospace; font-size:12px;">Alt + C</span>
-              </div>
-              <small class="muted" style="display:block; font-size:12px; line-height:1.4;">
-                ${isSi ? 'ෆොටෝකොපි, පරිගණක මුද්‍රණ, ලැමිනේට්, ටයිපින් සහ බයින්ඩින් ක්ෂණික ගණකය විවෘත වේ.' : 'Opens speed calculator for Photocopy, Print, Lamination, Typing & Binding.'}
-              </small>
-            </div>
-
-            <div style="background:var(--bg-input); padding:14px; border-radius:12px; border:1px solid var(--border);">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <b style="font-size:13.5px; color:var(--text-main);">${isSi ? 'ක්ෂණික භාණ්ඩයක්' : 'Quick Custom Item'}</b>
-                <span class="pill info" style="font-weight:900; font-family:monospace; font-size:12px;">Alt + I</span>
-              </div>
-              <small class="muted" style="display:block; font-size:12px; line-height:1.4;">
-                ${isSi ? 'පද්ධතියේ ලියාපදිංචි නොවූ සෙල්ලම් බඩු, කීටැග් හෝ සේවා ක්ෂණික මිලකට බිල් කරයි.' : 'Instantly bill uncatalogued toys, novelty keytags or custom repair jobs.'}
-              </small>
-            </div>
-
-            <div style="background:var(--bg-input); padding:14px; border-radius:12px; border:1px solid var(--border);">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <b style="font-size:13.5px; color:var(--text-main);">${isSi ? 'භාණ්ඩ ආපසු භාරගැනීම' : 'Return & Refund'}</b>
-                <span class="pill warn" style="font-weight:900; font-family:monospace; font-size:12px;">Alt + R</span>
-              </div>
-              <small class="muted" style="display:block; font-size:12px; line-height:1.4;">
-                ${isSi ? 'පාරිභෝගික භාණ්ඩ ආපසු භාරගැනීම, බිල්පතෙන් භාණ්ඩ ආපසු ගැනීම සහ මුදල් ආපසු ගෙවීම.' : 'Return customer items by invoice or direct return, restock items & issue refunds.'}
-              </small>
-            </div>
-
-            <div style="background:var(--bg-input); padding:14px; border-radius:12px; border:1px solid var(--border);">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <b style="font-size:13.5px; color:var(--text-main);">${isSi ? 'රිසිට්පත් මුද්‍රණය' : 'Auto Print Toggle'}</b>
-                <span class="pill info" style="font-weight:900; font-family:monospace; font-size:12px;">Alt + P</span>
-              </div>
-              <small class="muted" style="display:block; font-size:12px; line-height:1.4;">
-                ${isSi ? 'බිල අවසන් වූ විට ස්වයංක්‍රීයව රිසිට්පත මුද්‍රණය සක්‍රිය (ON) හෝ අක්‍රිය (OFF) කරයි.' : 'Toggle thermal receipt auto-printing ON or OFF directly from register.'}
-              </small>
+            <div style="background:var(--bg-card-subtle); padding:13px; border-radius:12px; border:1px solid var(--border-card);">
+              <b>⌨️ ${isSi ? 'වේගවත් කීබෝඩ් කෙටිමං' : 'Fast Keyboard Shortcuts'}</b>
+              <ul style="margin:6px 0 0; padding-left:18px; color:var(--text-muted);">
+                <li><b>Any Letter:</b> ${isSi ? 'කෙලින්ම භාණ්ඩ සොයයි' : 'Instant search without clicking'}</li>
+                <li><b>Arrow Keys + Enter:</b> ${isSi ? 'භාණ්ඩ තෝරා බිලට දමයි' : 'Pick product &amp; add to bill'}</li>
+                <li><b>Alt + L:</b> ${isSi ? 'මොබයිල් රීලෝඩ් (Reload)' : 'Mobile Reload'} &nbsp;|&nbsp; <b>Alt + C:</b> ${isSi ? 'කොපි/ප්‍රින්ට්' : 'Copy / Print'}</li>
+                <li><b>Alt + I:</b> ${isSi ? 'ක්ෂණික භාණ්ඩ' : 'Custom Item'} &nbsp;|&nbsp; <b>Alt + R:</b> ${isSi ? 'ආපසු භාරගැනීම' : 'Return'} &nbsp;|&nbsp; <b>Alt + P:</b> ${isSi ? 'ප්‍රින්ට් ON/OFF' : 'Print ON/OFF'}</li>
+              </ul>
             </div>
           </div>
-        </div>
+        `, '#10b981')}
 
-        <!-- 2. Selling Physical Items (Books, Stationery, Toys, Keytags) -->
-        <div class="table-card" style="padding:22px;">
-          <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
-            <span style="font-size:22px;">📚</span>
-            <h3 style="margin:0; font-size:18px; font-weight:800;">
-              ${isSi ? '1. පොත්, ලිපිද්‍රව්‍ය, සෙල්ලම් බඩු සහ කීටැග් අලෙවිය' : '1. Selling Physical Products (Books, Stationery, Toys & Keytags)'}
-            </h3>
-          </div>
-          <div style="font-size:13.5px; line-height:1.65; color:var(--text-dim); display:flex; flex-direction:column; gap:10px;">
-            <p style="margin:0;">
-              ${isSi 
-                ? '<b>බාර්කෝඩ් හෝ ISBN ස්කෑන් කිරීම:</b> ස්කෑනරය මගින් ඕනෑම පොතක ඇති 13-digit ISBN බාර්කෝඩ් එකක් හෝ ඇසුරුමක ඇති බාර්කෝඩ් එකක් ස්කෑන් කළ විට, එය ක්ෂණිකව බිලට එකතු වේ. තනි පෑන්, පැන්සල් හෝ යතුරු රඳවනයක් වැනි බාර්කෝඩ් නොමැති භාණ්ඩ සඳහා නමේ ඕනෑම අකුරක් යතුරුපුවරුවෙන් ටයිප් කරන්න.' 
-                : '<b>Scanning Barcodes & ISBNs:</b> Scan any book ISBN or stationery package with your barcode scanner. The item is instantly verified and added to the bill. For unboxed pens or keytags, type any letter directly on your keyboard to search.'}
-            </p>
-            <p style="margin:0;">
-              ${isSi 
-                ? '<b>ප්‍රමාණය වෙනස් කිරීම සහ වට්ටම්:</b> බිලෙහි ඇති ඕනෑම භාණ්ඩයක ප්‍රමාණය + සහ - බොත්තම් වලින් හෝ අගය කෙලින්ම ලියා වෙනස් කළ හැක. පාරිභෝගිකයාට එක් එක් භාණ්ඩය සඳහා ප්‍රතිශත (Disc %) වට්ටමක් හෝ සම්පූර්ණ බිලටම රුපියල් (LKR) වට්ටමක් (Enter/Tab යතුර) ලබා දිය හැක.' 
-                : '<b>Adjusting Quantities & Discounts:</b> Adjust line quantities using + / - steppers or direct number input. You can grant a line item percentage discount (Disc %) or an overall net Bill Discount in LKR by pressing Enter or Tab.'}
-            </p>
-            <p style="margin:0;">
-              ${isSi 
-                ? '<b>ගෙවීම් ක්‍රමය (Cash, Card, Split):</b> වම්/දකුණු ඊතල වලින් Cash, Card හෝ Split තෝරන්න. මුදල් ගෙවීමේදී ලැබුණු මුදල ඇතුළත් කළ විට ඉතිරිය ස්වයංක්‍රීයව ගණනය වේ. කාඩ්පත් හෝ Split ගෙවීම් සඳහා නිවැරදි මුදල කාඩ්පත් යන්ත්‍රයෙන් අය කරන්න.' 
-                : '<b>Payment Modes (Cash, Card, Split):</b> Use Left/Right Arrow keys to select Cash, Card, or Split. In Cash mode, the system calculates change. In Card or Split mode, verify the charge on your card terminal.'}
-            </p>
-          </div>
-        </div>
-
-        <!-- 3. Using the Print & Copy Speed Calculator -->
-        <div class="table-card" style="padding:22px;">
-          <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
-            <span style="font-size:22px;">🖨️</span>
-            <h3 style="margin:0; font-size:18px; font-weight:800;">
-              ${isSi ? '2. ෆොටෝකොපි, මුද්‍රණ, ලැමිනේට් සහ ටයිපින් සේවා ගණකය' : '2. Print, Copy, Laminating & Typing Speed Calculator'}
-            </h3>
-          </div>
-          <div style="font-size:13.5px; line-height:1.65; color:var(--text-dim); display:flex; flex-direction:column; gap:12px;">
-            <p style="margin:0;">
-              ${isSi 
-                ? 'පාරිභෝගිකයෙකු පිටු 45ක දෙපැත්ත ෆොටෝකොපි හෝ කලර් පිටපත් ලබා ගැනීමට පැමිණි විට හස්තීයව ගණනය කිරීම අවශ්‍ය නොවේ. <b>Alt+C</b> ඔබන්න හෝ POS තිරයේ ඉහළ ඇති <b>"🖨️ Copy / Print"</b> ඔබන්න.' 
-                : 'When a customer brings 45 pages of double-sided photocopy or color printouts, do not calculate manually. Simply press <b>Alt+C</b> or click <b>"🖨️ Copy / Print"</b> on the POS header.'}
-            </p>
-            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:10px;">
-              <div style="background:var(--bg-input); padding:12px; border-radius:10px; border:1px solid var(--border);">
-                <b style="color:var(--text-main); font-size:12.5px;">📄 ${isSi ? 'ෆොටෝකොපි සහ පරිගණක ප්‍රින්ට්' : 'Photocopy & Document Print'}</b>
-                <small class="muted" style="display:block; margin-top:4px; font-size:11.5px;">
-                  ${isSi ? 'A4 තනි පැත්ත (රු. 10), දෙපැත්ත (රු. 15), A4 කලර් (රු. 50), A3 B/W (රු. 25), A3 කලර් (රු. 120), USB/Email ප්‍රින්ට් (රු. 15).' : 'A4 1-Side (LKR 10), 2-Sided (LKR 15), A4 Color (LKR 50), A3 B/W (LKR 25), A3 Color (LKR 120), USB/Email Print (LKR 15).'}
-                </small>
-              </div>
-              <div style="background:var(--bg-input); padding:12px; border-radius:10px; border:1px solid var(--border);">
-                <b style="color:var(--text-main); font-size:12.5px;">🛡️ ${isSi ? 'ලැමිනේට් සේවා' : 'Lamination Services'}</b>
-                <small class="muted" style="display:block; margin-top:4px; font-size:11.5px;">
-                  ${isSi ? 'හැඳුනුම්පත් / රියදුරු බලපත්‍ර (රු. 80), A4 සහතිකපත් (රු. 150), A3 පෝස්ටර් (රු. 300).' : 'ID Card / License (LKR 80), A4 Certificate (LKR 150), A3 Poster (LKR 300).'}
-                </small>
-              </div>
-              <div style="background:var(--bg-input); padding:12px; border-radius:10px; border:1px solid var(--border);">
-                <b style="color:var(--text-main); font-size:12.5px;">⌨️ ${isSi ? 'ටයිපින් සහ ලේඛන සේවා' : 'Typing & Document Services'}</b>
-                <small class="muted" style="display:block; margin-top:4px; font-size:11.5px;">
-                  ${isSi ? 'සිංහල ලිපි ටයිප් කිරීම (රු. 200), ඉංග්‍රීසි ගිවිසුම් (රු. 150), CV හැදීම (රු. 500), PDF ස්කෑන් කිරීම (රු. 30).' : 'Sinhala Letter Typing (LKR 200), English Agreement (LKR 150), CV Creation (LKR 500), PDF Scanning (LKR 30).'}
-                </small>
-              </div>
-              <div style="background:var(--bg-input); padding:12px; border-radius:10px; border:1px solid var(--border);">
-                <b style="color:var(--text-main); font-size:12.5px;">🌀 ${isSi ? 'පොත් බයින්ඩින්' : 'Book Binding'}</b>
-                <small class="muted" style="display:block; margin-top:4px; font-size:11.5px;">
-                  ${isSi ? 'ස්පයිරල් බයින්ඩින් කුඩා (රු. 180), ලොකු (රු. 280), ටේප් බයින්ඩින් (රු. 120).' : 'Spiral Binding Small (LKR 180), Large (LKR 280), Tape Binding (LKR 120).'}
-                </small>
-              </div>
+        <!-- 3. Special Bookshop Features -->
+        ${card('✨', 'Special Buttons in POS (Reload, Print, Custom & Returns)', 'POS හි ඇති විශේෂ පහසුකම්', `
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; font-size:12.5px; line-height:1.55;">
+            <div style="background:var(--bg-card-subtle); padding:12px; border-radius:10px; border:1px solid var(--border-card);">
+              <b>📱 ${isSi ? 'මොබයිල් රීලෝඩ් (Reload)' : 'Mobile Reload'}</b>
+              <p class="muted" style="margin:4px 0 0;">${isSi ? 'Dialog, Mobitel, Airtel හෝ Hutch ලාංඡනය තෝරා, දුරකථන අංකය, Call/Data සහ මුදල ලියා බිල් කරන්න.' : 'Pick Dialog, Mobitel, Airtel, or Hutch logo, type phone number, choose Call/Data, enter amount &amp; bill!'}</p>
             </div>
-            <p style="margin:0;">
-              ${isSi 
-                ? '<b>තොග සීමා නොමැති වීම (Unlimited Service):</b> ෆොටෝකොපි සහ ටයිපින් වැනි සේවාවන් සඳහා තොග ගණන් (Stock counts) බලපෑමක් නොකරයි. එබැවින් තොග අවසන් වීමක් සිදු නොවන අතර ඕනෑම පිටු ගණනක් ක්ෂණිකව බිල් කළ හැක.' 
-                : '<b>Unlimited Service Architecture:</b> Print and typing jobs are configured as Services (IsService = 1) and will never be blocked by zero stock at checkout.'}
-            </p>
+            <div style="background:var(--bg-card-subtle); padding:12px; border-radius:10px; border:1px solid var(--border-card);">
+              <b>🖨️ ${isSi ? 'කොපි සහ ප්‍රින්ට් ගණකය' : 'Copy &amp; Print Calculator'}</b>
+              <p class="muted" style="margin:4px 0 0;">${isSi ? 'ෆොටෝකොපි, කලර් ප්‍රින්ට්, ලැමිනේට්, ටයිපින් හෝ බයින්ඩින් පිටු ගණන දුන් විට ගාණ ඉබේම හැදේ!' : 'Pick Photocopy, Print, Lamination, Typing, or Binding and enter pages — total is calculated for you!'}</p>
+            </div>
+            <div style="background:var(--bg-card-subtle); padding:12px; border-radius:10px; border:1px solid var(--border-card);">
+              <b>⚡ ${isSi ? 'ක්ෂණික භාණ්ඩ (Custom Item)' : 'Quick Custom Item'}</b>
+              <p class="muted" style="margin:4px 0 0;">${isSi ? 'ලැයිස්තුවේ නැති ඕනෑම දෙයක් (උදා: තෑගි බඩුවක්) නම සහ මිල ලියා ක්ෂණිකව බිල් කරන්න.' : 'Sell something not saved in Inventory yet by typing its name, price, and quantity on the spot.'}</p>
+            </div>
+            <div style="background:var(--bg-card-subtle); padding:12px; border-radius:10px; border:1px solid var(--border-card);">
+              <b>↩️ ${isSi ? 'ආපසු භාරගැනීම (Return)' : 'Returns &amp; Refunds'}</b>
+              <p class="muted" style="margin:4px 0 0;">${isSi ? 'පාරිභෝගිකයෙක් භාණ්ඩයක් ආපසු ගෙනාවොත් බිල් අංකයෙන් සොයා මුදල් ආපසු දී තොගයට එකතු කරන්න.' : 'Find an old invoice, pick the returned item, refund the customer, and restock it cleanly.'}</p>
+            </div>
           </div>
-        </div>
+        `, '#f59e0b')}
 
-        <!-- 4. Quick Custom Items & Barcode Stickers -->
-        <div class="table-card" style="padding:22px;">
-          <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
-            <span style="font-size:22px;">🏷️</span>
-            <h3 style="margin:0; font-size:18px; font-weight:800;">
-              ${isSi ? '3. ලියාපදිංචි නොවූ භාණ්ඩ (Alt+I) සහ බාර්කෝඩ් ස්ටිකර් මුද්‍රණය' : '3. Quick Custom Items (Alt+I) & Barcode Label Stickers'}
-            </h3>
+        <!-- 4. Inventory, Different Prices (Batches) & Discounts -->
+        ${card('📦', 'Inventory, Different Stock Prices & Seasonal Discounts', 'භාණ්ඩ, මිල වෙනස් තොග (Batches) සහ සෘතුමය වට්ටම්', `
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; font-size:13px; line-height:1.6;">
+            <div style="background:var(--bg-card-subtle); padding:13px; border-radius:12px; border:1px solid var(--border-card);">
+              <b>📦 ${isSi ? 'එකම භාණ්ඩයට මිල දෙකක්? (Batches)' : 'Same Item, Different Prices? (Batches)'}</b>
+              <p class="muted" style="margin:4px 0 0;">
+                ${isSi
+                  ? 'පරණ පොත රු. 220ට තියෙද්දී අලුත් තොගය රු. 260ට ආවා නම්, <b>Inventory</b> හි <b>📦 Batches</b> ඔබා අලුත් තොගය සහ Cost/Selling මිල එකතු කරන්න! විකුණන විට කැමති මිල තෝරාගත හැක.'
+                  : 'Old stock @ LKR 220 and new stock arrived @ LKR 260? Click <b>📦 Batches</b> in Inventory (or enter both Cost &amp; Selling Price in GRN). POS will let you pick which price batch to sell!'}
+              </p>
+            </div>
+            <div style="background:var(--bg-card-subtle); padding:13px; border-radius:12px; border:1px solid var(--border-card);">
+              <b>🏷️ ${isSi ? 'සෘතුමය වට්ටම් (Discounts)' : 'Seasonal Discounts (Christmas / Avurudu)'}</b>
+              <p class="muted" style="margin:4px 0 0;">
+                ${isSi
+                  ? '<b>Discounts</b> පිටුවෙන් නත්තල්, අවුරුදු හෝ පාසල් වට්ටම් භාණ්ඩ අනුව හෝ කාණ්ඩ අනුව සාදන්න. අවශ්‍ය නම් දින සීමාවක් දමා ඕනෑම වෙලාවක ON/OFF කළ හැක!'
+                  : 'Open <b>Discounts</b> in the sidebar to create offers for specific items, categories, or the whole shop. Add optional start/end dates and switch them ON or OFF anytime!'}
+              </p>
+            </div>
           </div>
-          <div style="font-size:13.5px; line-height:1.65; color:var(--text-dim); display:flex; flex-direction:column; gap:10px;">
-            <p style="margin:0;">
-              ${isSi 
-                ? '<b>ලියාපදිංචි නොවූ භාණ්ඩ විකිණීම (Alt+I):</b> අලුතින් ගෙනා විශේෂිත යතුරු රඳවනයක් හෝ සෙල්ලම් බඩුවක් තවම ඉන්වෙන්ටරියට ඇතුළත් කර නොමැති නම්, <b>Alt+I</b> ඔබන්න හෝ POS තිරයේ ඉහළ ඇති බොත්තම ඔබා නම, මිල සහ ප්‍රමාණය ලියා එකවර බිලට එක්කරන්න.' 
-                : '<b>Open Price / Unlisted Items (Alt+I):</b> When selling a specialty keytag, toy, or custom repair job that isn\'t pre-registered in inventory, press <b>Alt+I</b> or click the header button to specify description, price, and quantity directly.'}
-            </p>
-            <p style="margin:0;">
-              ${isSi 
-                ? '<b>බාර්කෝඩ් ලේබල් මුද්‍රණය:</b> තොග පිටුවට (Inventory) ගොස් <b>"🏷️ Barcode Labels"</b> ඔබන්න. අවශ්‍ය භාණ්ඩය සහ ස්ටිකර් ගණන තෝරා ලේබල් ප්‍රින්ටරයකින් හෝ සාමාන්‍ය ස්ටිකර් කොළයකින් මුද්‍රණය කර භාණ්ඩවල අලවන්න.' 
-                : '<b>Printing Barcode Price Stickers:</b> Open Inventory and click <b>"🏷️ Barcode Labels"</b>. Choose the product and sticker quantity to preview and print clean barcode stickers with your store name, barcode lines, and LKR price.'}
-            </p>
-            <p style="margin:0;">
-              ${isSi 
-                ? '<b>ස්වයංක්‍රීය SKU සැකසීම:</b> අලුත් භාණ්ඩයක් ඇතුළත් කිරීමේදී බාර්කෝඩ් එකක් නොමැති නම් <b>"⚡ Auto SKU"</b> ඔබන්න. පද්ධතිය විසින්ම අද්විතීය බාර්කෝඩ් අංකයක් (උදා: BKP-948123) ස්වයංක්‍රීයව සාදයි.' 
-                : '<b>Auto SKU Generator:</b> When adding a loose item without a barcode, click <b>"⚡ Auto SKU"</b> to generate a clean barcode identifier (e.g. BKP-XXXXXX).'}
-            </p>
-          </div>
-        </div>
+        `, '#8b5cf6')}
 
-        <!-- 5. Goods Inward (GRN) -->
-        <div class="table-card" style="padding:22px;">
-          <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
-            <span style="font-size:22px;">📦</span>
-            <h3 style="margin:0; font-size:18px; font-weight:800;">
-              ${isSi ? '4. බෙදාහරින්නන්ගෙන් භාණ්ඩ ලැබීම් සටහන් කිරීම (GRN)' : '4. Stock Inward Receiving (GRN)'}
-            </h3>
+        <!-- 5. Safe Backups & Birthdays -->
+        ${card('☁️', 'Safe Backups (Google Drive), Reports & Staff Birthdays', 'ආරක්ෂිත බැකප් (Google Drive), වාර්තා සහ උපන්දින', `
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; font-size:13px; line-height:1.55;">
+            <div style="background:var(--bg-card-subtle); padding:12px; border-radius:10px; border:1px solid var(--border-card);">
+              <b>☁️ ${isSi ? 'ස්වයංක්‍රීය සහ Cloud බැකප්' : 'Auto &amp; Google Drive Backup'}</b>
+              <p class="muted" style="margin:4px 0 0;">${isSi ? 'සෑම පැයකම දත්ත ඉබේම සුරැකේ. <b>Database Backup</b> හි ඔබගේ Google Drive සම්බන්ධ කළොත් පරිගණකය කැඩුණත් දත්ත ආරක්ෂිතයි!' : 'Your database saves every hour automatically. Connect your Google Drive in <b>Database Backup</b> so your data is safe even if the hard drive breaks!'}</p>
+            </div>
+            <div style="background:var(--bg-card-subtle); padding:12px; border-radius:10px; border:1px solid var(--border-card);">
+              <b>📊 ${isSi ? 'දෛනික වාර්තා (Reports)' : 'Daily Reports'}</b>
+              <p class="muted" style="margin:4px 0 0;">${isSi ? 'දවසේ මුළු විකුණුම්, Cash/Card එකතුව, GRN සහ රීලෝඩ් ආදායම එකම තැනින් බලන්න.' : 'Check today\'s total sales, Cash vs Card drawer balance, top items, and reload commission.'}</p>
+            </div>
+            <div style="background:var(--bg-card-subtle); padding:12px; border-radius:10px; border:1px solid var(--border-card);">
+              <b>🎂 ${isSi ? 'කාර්ය මණ්ඩල උපන්දින' : 'Staff Birthdays'}</b>
+              <p class="muted" style="margin:4px 0 0;">${isSi ? '<b>Users</b> හි උපන්දිනය එක් කළ විට එදිනට ලස්සන උපන්දින සුභපැතුමක් සහ සවස 3ට කේක් පණිවිඩයක් පෙන්වයි!' : 'Add a staff birthday in <b>Users</b> — they get an animated Birthday Surprise on login plus a cute 3:00 PM cake reminder!'}</p>
+            </div>
           </div>
-          <div style="font-size:13.5px; line-height:1.65; color:var(--text-dim); display:flex; flex-direction:column; gap:10px;">
-            <p style="margin:0;">
-              ${isSi 
-                ? 'ඇට්ලස්, රිචඩ්, සරසවි හෝ වෙනත් සැපයුම්කරුවන්ගෙන් තොග ලැබුණු විට <b>GRN Receiving</b> පිටුවට ගොස් <b>"+ Receive New GRN"</b> ඔබන්න. සැපයුම්කරුගේ නම, ලැබුණු ප්‍රමාණය සහ මිලදී ගත් ඒකක පිරිවැය (Unit Cost) සටහන් කර සුරකින්න. එමගින් තොග ප්‍රමාණයන් ක්ෂණිකව ඉහළ යයි.' 
-                : 'When stock arrives from distributors (Atlas Axillia, Richard Trading, Sarasavi, etc.), navigate to <b>GRN Receiving</b> and click <b>"+ Receive New GRN"</b>. Entering received quantities and unit costs updates stock counts and stores a permanent receiving voucher.'}
-            </p>
-          </div>
-        </div>
-
-        <!-- 6. Daily Reports & Drawer Balancing -->
-        <div class="table-card" style="padding:22px;">
-          <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
-            <span style="font-size:22px;">📊</span>
-            <h3 style="margin:0; font-size:18px; font-weight:800;">
-              ${isSi ? '5. දෛනික ආදායම් වාර්තා සහ ලාච්චුවේ මුදල් සමථය (Reports)' : '5. Daily Reports & Cash Drawer Balancing'}
-            </h3>
-          </div>
-          <div style="font-size:13.5px; line-height:1.65; color:var(--text-dim); display:flex; flex-direction:column; gap:10px;">
-            <p style="margin:0;">
-              ${isSi 
-                ? 'දවස අවසානයේදී <b>Reports</b> පිටුවට පිවිස දවසේ මුළු ආදායම, නිකුත් කළ බිල්පත් ගණන, මුදල් (Cash) සහ කාඩ්පත් (Card) මගින් ලැබුණු එකතුව පරීක්ෂා කර මුදල් ලාච්චුවේ ඇති මුදල සමඟ සමථයකට පත්කර ගන්න. භාණ්ඩ අනුව වාර්තාවෙන් (Item Sales) වැඩිපුරම අලෙවි වූ පොත් සහ ලිපිද්‍රව්‍ය පිළිබඳ තොරතුරු ලබාගත හැක.' 
-                : 'At end of shift, navigate to <b>Reports</b> to review daily revenue, total invoices, and the exact Cash vs Card split to balance against your physical register drawer. The Item Sales report shows the top-selling stationery, books, and total copy pages.'}
-            </p>
-          </div>
-        </div>
+        `, '#ec4899')}
 
       </div>
     </div>
   `;
+
+  document.querySelectorAll('[data-help-lang]').forEach(btn => {
+    btn.onclick = () => {
+      lang = btn.dataset.helpLang;
+      localStorage.setItem('kade_lang', lang);
+      applyStatic();
+      shell();
+      vHelp();
+    };
+  });
 }

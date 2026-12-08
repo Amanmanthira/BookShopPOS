@@ -1423,11 +1423,19 @@ function receipt(r) {
         <button class="modal-close-x" id="rc">✕</button>
       </div>
 
-      <div style="width:100%; max-height:480px; overflow-y:auto; padding:4px;">
+      <div style="width:100%; max-height:440px; overflow-y:auto; padding:4px;">
         ${renderStandardReceiptHtml(r, settings)}
       </div>
 
-      <div class="modal-actions" style="margin-top:16px; width:100%;">
+      <!-- Send / Resend SMS Bill Row -->
+      <div style="width:100%; display:flex; align-items:center; gap:8px; margin-top:12px; padding:10px 12px; border-radius:12px; background:var(--bg-card-subtle); border:1px solid var(--border-card);">
+        <span style="font-size:16px;">📩</span>
+        <input id="rcSmsPhone" type="tel" value="${esc(r.customerPhone || '')}" placeholder="Customer Mobile (e.g. 0771234567)" style="flex:1; height:34px; font-size:13px;">
+        <button type="button" class="btn btn-sm btn-secondary" id="rcSendSmsBtn">Send SMS Bill</button>
+      </div>
+      ${r.smsStatus?.sent ? `<small style="color:#10b981; font-weight:700; margin-top:4px;">✓ SMS receipt already sent to ${esc(r.customerPhone)}</small>` : ''}
+
+      <div class="modal-actions" style="margin-top:14px; width:100%;">
         <button class="btn btn-ghost" id="rcBtn">${t('close')} (Enter)</button>
         <button class="btn btn-primary" id="rpBtn">🖨️ ${t('print')}</button>
       </div>
@@ -1435,6 +1443,7 @@ function receipt(r) {
   `, true);
 
   const closeIt = () => {
+    window.removeEventListener('keydown', onKey);
     m.close();
     const qEl = $('#q');
     if (qEl) qEl.focus();
@@ -1444,9 +1453,32 @@ function receipt(r) {
   m.querySelector('#rcBtn').onclick = closeIt;
   m.querySelector('#rpBtn').onclick = () => window.print();
 
+  const smsBtn = m.querySelector('#rcSendSmsBtn');
+  const smsInp = m.querySelector('#rcSmsPhone');
+  smsBtn.onclick = async () => {
+    const ph = smsInp.value.trim();
+    if (!ph) return toast('Enter customer mobile number', 1);
+    try {
+      smsBtn.disabled = true;
+      smsBtn.textContent = '⏳ Sending…';
+      await call('sms:sendBill', { phone: ph, sale: r });
+      toast(`📩 SMS bill sent to ${ph}!`);
+      smsBtn.textContent = '✓ Sent!';
+    } catch (err) {
+      toast(err.message, 1);
+      smsBtn.textContent = 'Send SMS Bill';
+    } finally {
+      smsBtn.disabled = false;
+    }
+  };
+
   const onKey = e => {
+    if (document.activeElement === smsInp && e.key === 'Enter') {
+      e.preventDefault();
+      smsBtn.click();
+      return;
+    }
     if (e.key === 'Enter' || e.key === 'Escape') {
-      window.removeEventListener('keydown', onKey);
       closeIt();
     }
   };
@@ -1457,19 +1489,37 @@ function receipt(r) {
 /* ==========================================================================
    POS BATCH PICKER MODAL (When a product has multiple selling prices)
    ========================================================================== */
-function showBatchPickerModal(item, batches, onPick) {
+function showBatchPickerModal(item, batches, onPick, existingCart = []) {
+  let selectedIdx = 0;
+  let qty = 1;
+
+  const getInCart = (b) => existingCart
+    .filter(c => c.id === item.Id && (c.batchId || null) === b.Id)
+    .reduce((s, c) => s + (+c.qty || 0), 0);
+
+  const getMaxAddable = (b) => Math.max(0, (parseInt(b?.RemainingQty, 10) || 0) - getInCart(b));
+
+  // Default to first batch that still has addable stock
+  const firstAvail = batches.findIndex(b => getMaxAddable(b) > 0);
+  if (firstAvail >= 0) selectedIdx = firstAvail;
+
+  const initMax = getMaxAddable(batches[selectedIdx]);
+
   const m = modal(`
     <div class="modal-header">
       <div>
-        <h3 class="modal-title">📦 Select Stock Price Batch</h3>
+        <h3 class="modal-title">📦 Select Stock Price Batch &amp; Qty</h3>
         <small class="muted"><b>${esc(item.Name)}</b> has ${batches.length} active stock batches with different prices</small>
       </div>
       <button class="modal-close-x" data-x>✕</button>
     </div>
 
-    <div style="display:flex; flex-direction:column; gap:10px; margin-top:8px;">
-      ${batches.map((b, idx) => `
-        <button type="button" class="batch-pick-card" data-bidx="${idx}">
+    <div style="display:flex; flex-direction:column; gap:10px; margin-top:8px;" id="batchPickerList">
+      ${batches.map((b, idx) => {
+        const inCart = getInCart(b);
+        const left = getMaxAddable(b);
+        return `
+        <button type="button" class="batch-pick-card ${idx === selectedIdx ? 'active' : ''}" data-bidx="${idx}" style="${left <= 0 ? 'opacity:0.6;' : ''}">
           <div style="display:flex; align-items:center; gap:12px;">
             <span class="batch-pick-num">${idx + 1}</span>
             <div style="text-align:left;">
@@ -1477,43 +1527,225 @@ function showBatchPickerModal(item, batches, onPick) {
                 ${esc(b.BatchNo || 'Stock Batch')}
               </div>
               <small class="muted">
-                ${b.Supplier ? `Supplier: ${esc(b.Supplier)} · ` : ''}Cost: ${fmt(b.CostPrice)} · Available: <b style="color:#10b981;">${b.RemainingQty} pcs</b>
+                ${b.Supplier ? `Supplier: ${esc(b.Supplier)} · ` : ''}Cost: ${fmt(b.CostPrice)} · Available: <b style="color:${left > 0 ? '#10b981' : '#ef4444'};">${b.RemainingQty} pcs</b>${inCart > 0 ? ` · In Cart: <b>${inCart}</b> (Left: <b>${left}</b>)` : ''}
               </small>
             </div>
           </div>
           <div style="text-align:right;">
             <div style="font-size:18px; font-weight:900; color:var(--brand);">${fmt(b.SellingPrice)}</div>
-            <small class="muted">Press ${idx + 1} or Click</small>
+            <small class="muted">${left > 0 ? `↑/↓ Select · Press ${idx + 1}` : 'Max in cart'}</small>
           </div>
         </button>
-      `).join('')}
+      `;
+      }).join('')}
+    </div>
+
+    <!-- Quantity Selector & Live Total -->
+    <div style="margin-top:14px; padding:12px 14px; border-radius:12px; background:var(--bg-card-subtle); border:1.5px solid var(--border-card); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <span style="font-weight:800; font-size:13.5px;">Quantity:</span>
+        <div class="qty-stepper">
+          <button type="button" class="qty-step-btn" id="bpQtyMinus">−</button>
+          <input type="number" id="bpQtyInput" min="${initMax > 0 ? 1 : 0}" max="${initMax}" value="${initMax > 0 ? 1 : 0}" class="qty-input-box" style="width:62px; font-weight:900;">
+          <button type="button" class="qty-step-btn" id="bpQtyPlus">+</button>
+        </div>
+        <div style="display:flex; gap:5px;">
+          ${[1, 2, 5, 10].map(q => `<button type="button" class="btn btn-sm btn-ghost bp-quick-qty" data-q="${q}" style="min-width:34px; font-weight:800;">${q}</button>`).join('')}
+        </div>
+        <small id="bpMaxHint" class="muted" style="font-size:11.5px; font-weight:700;">Max: ${initMax} pcs</small>
+      </div>
+      <div style="text-align:right;">
+        <div class="muted" style="font-size:11px; font-weight:700;">LINE TOTAL</div>
+        <div id="bpLineTotal" style="font-size:19px; font-weight:900; color:var(--brand);">${fmt((batches[selectedIdx]?.SellingPrice || 0) * (initMax > 0 ? 1 : 0))}</div>
+      </div>
+    </div>
+
+    <div style="margin-top:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <small class="muted" style="font-size:11.5px;">⌨️ <b>↑ / ↓</b> Batch · <b>+ / −</b> (or type) Qty · <b>Enter</b> Add to Bill · <b>Esc</b> Cancel</small>
+      <div style="display:flex; gap:8px;">
+        <button type="button" class="btn btn-ghost" data-x>Cancel</button>
+        <button type="button" class="btn btn-primary" id="bpConfirmBtn">✓ Add to Bill (Enter)</button>
+      </div>
     </div>
   `);
 
-  const cleanup = () => { document.removeEventListener('keydown', keyHandler); };
-  const closeAndCleanup = () => { cleanup(); m.close(); };
+  const cards = Array.from(m.querySelectorAll('.batch-pick-card'));
+  const qtyInput = m.querySelector('#bpQtyInput');
+  const lineTotalEl = m.querySelector('#bpLineTotal');
+  const maxHintEl = m.querySelector('#bpMaxHint');
+  const confirmBtn = m.querySelector('#bpConfirmBtn');
+  const quickBtns = Array.from(m.querySelectorAll('.bp-quick-qty'));
+
+  const syncQtyAndTotal = (showStockWarn = false) => {
+    const b = batches[selectedIdx];
+    const maxQ = getMaxAddable(b);
+    const raw = parseInt(qtyInput.value, 10);
+    if (maxQ <= 0) {
+      qty = 0;
+      qtyInput.min = 0;
+      qtyInput.max = 0;
+      qtyInput.value = 0;
+      qtyInput.disabled = true;
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'Max Stock in Cart';
+      maxHintEl.textContent = '0 left to add';
+      maxHintEl.style.color = '#ef4444';
+    } else {
+      qtyInput.disabled = false;
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = '✓ Add to Bill (Enter)';
+      if (showStockWarn && raw > maxQ) {
+        toast(`Only ${maxQ} pcs available in this batch!`, 1);
+      }
+      qty = Math.max(1, Math.min(maxQ, isNaN(raw) ? 1 : raw));
+      qtyInput.min = 1;
+      qtyInput.max = maxQ;
+      qtyInput.value = qty;
+      maxHintEl.textContent = `Max: ${maxQ} pcs`;
+      maxHintEl.style.color = '';
+    }
+    quickBtns.forEach(qb => {
+      const qv = parseInt(qb.dataset.q, 10);
+      qb.disabled = qv > maxQ;
+      qb.style.opacity = qv > maxQ ? '0.4' : '1';
+    });
+    lineTotalEl.textContent = fmt((+b?.SellingPrice || 0) * qty);
+  };
+
+  const updateSelection = (newIdx) => {
+    selectedIdx = (newIdx + batches.length) % batches.length;
+    cards.forEach((c, i) => {
+      c.classList.toggle('active', i === selectedIdx);
+      if (i === selectedIdx) c.scrollIntoView({ block: 'nearest' });
+    });
+    syncQtyAndTotal(false);
+  };
+
+  const cleanup = () => { document.removeEventListener('keydown', keyHandler, true); };
+  const closeAndCleanup = () => {
+    cleanup();
+    m.close();
+    $('#q')?.focus();
+  };
 
   m.querySelectorAll('[data-x]').forEach(el => el.onclick = closeAndCleanup);
 
-  const pickIdx = (idx) => {
-    const b = batches[idx];
+  const confirmPick = () => {
+    const b = batches[selectedIdx];
     if (!b) return;
+    syncQtyAndTotal(true);
+    const maxQ = getMaxAddable(b);
+    if (maxQ <= 0 || qty <= 0) {
+      toast(t('notEnough'), 1);
+      return;
+    }
+    const finalQty = Math.min(qty, maxQ);
     closeAndCleanup();
-    onPick(b);
+    onPick(b, finalQty);
   };
 
-  m.querySelectorAll('.batch-pick-card').forEach(btn => {
-    btn.onclick = () => pickIdx(parseInt(btn.dataset.bidx, 10));
+  cards.forEach(btn => {
+    btn.onclick = () => {
+      updateSelection(parseInt(btn.dataset.bidx, 10));
+      if (!qtyInput.disabled) { qtyInput.focus(); qtyInput.select(); }
+    };
+    btn.ondblclick = () => {
+      updateSelection(parseInt(btn.dataset.bidx, 10));
+      confirmPick();
+    };
   });
 
-  const keyHandler = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); closeAndCleanup(); return; }
-    const num = parseInt(e.key, 10);
-    if (num >= 1 && num <= batches.length) {
-      e.preventDefault();
-      pickIdx(num - 1);
+  m.querySelector('#bpQtyMinus').onclick = () => { qtyInput.value = Math.max(1, qty - 1); syncQtyAndTotal(false); };
+  m.querySelector('#bpQtyPlus').onclick = () => { qtyInput.value = qty + 1; syncQtyAndTotal(true); };
+  quickBtns.forEach(btn => {
+    btn.onclick = () => { qtyInput.value = btn.dataset.q; syncQtyAndTotal(true); };
+  });
+  qtyInput.oninput = () => {
+    const b = batches[selectedIdx];
+    const maxQ = getMaxAddable(b);
+    const v = parseInt(qtyInput.value, 10);
+    if (!isNaN(v)) {
+      if (v > maxQ) {
+        qtyInput.value = maxQ;
+        qty = maxQ;
+        toast(`Only ${maxQ} pcs available in this batch!`, 1);
+      } else if (v >= 1) {
+        qty = v;
+      }
+      lineTotalEl.textContent = fmt((+b?.SellingPrice || 0) * Math.max(0, qty));
     }
   };
-  document.addEventListener('keydown', keyHandler);
+  qtyInput.onblur = () => syncQtyAndTotal(false);
+  confirmBtn.onclick = confirmPick;
+
+  const keyHandler = (e) => {
+    const inQty = document.activeElement === qtyInput;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeAndCleanup();
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      updateSelection(selectedIdx + 1);
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      updateSelection(selectedIdx - 1);
+      return;
+    }
+    if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      e.stopPropagation();
+      qtyInput.value = qty + 1;
+      syncQtyAndTotal(true);
+      return;
+    }
+    if (e.key === '-' || e.key === '_') {
+      e.preventDefault();
+      e.stopPropagation();
+      qtyInput.value = Math.max(1, qty - 1);
+      syncQtyAndTotal(false);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      confirmPick();
+      return;
+    }
+    if (!inQty) {
+      if (e.key === 'ArrowRight') {
+        e.preventDefault(); e.stopPropagation();
+        qtyInput.value = qty + 1; syncQtyAndTotal(true);
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault(); e.stopPropagation();
+        qtyInput.value = Math.max(1, qty - 1); syncQtyAndTotal(false);
+        return;
+      }
+      const num = parseInt(e.key, 10);
+      if (num >= 1 && num <= batches.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        updateSelection(num - 1);
+      }
+    }
+  };
+
+  setTimeout(() => {
+    if (!document.body.contains(m)) return;
+    document.addEventListener('keydown', keyHandler, true);
+    updateSelection(selectedIdx);
+    if (!qtyInput.disabled) {
+      qtyInput.focus();
+      qtyInput.select();
+    }
+  }, 10);
 }
 

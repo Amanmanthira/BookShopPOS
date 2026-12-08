@@ -627,5 +627,158 @@ async function vDashboard() {
       </div>
     `).join('') || `<div class="muted small" style="text-align:center; padding:16px;">${t('noData')}</div>`;
   };
+
+  // Super Admin: Birthday Surprise & 3 PM Banner Preview Widget
+  if (me && me.role === A) {
+    try {
+      const staff = await call('users:birthdays').catch(() => []);
+      const todayBdays = staff.filter(u => u.BirthDate && isTodayBirthday(u.BirthDate));
+      const previewUser = todayBdays[0] || staff.find(u => u.BirthDate) || { FullName: 'Dilani Perera', Gender: 'Girl' };
+      const bdayCard = document.createElement('div');
+      bdayCard.className = 'panel-card bday-admin-preview-card';
+      bdayCard.style.marginTop = '18px';
+      bdayCard.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+          <div style="display:flex; align-items:center; gap:12px;">
+            <div style="width:44px; height:44px; border-radius:12px; background:linear-gradient(135deg,#ec4899,#8b5cf6); color:#fff; display:flex; align-items:center; justify-content:center; font-size:22px; flex-shrink:0;">🎂</div>
+            <div>
+              <h3 style="margin:0; font-size:15.5px; font-weight:800;">Birthday Surprise &amp; 3:00 PM Banner Preview</h3>
+              <small class="muted">
+                ${todayBdays.length
+                  ? `🎉 Today's Birthday: <b>${todayBdays.map(u => esc(u.FullName)).join(', ')}</b>`
+                  : `Preview the animated login wish &amp; 3:00 PM global afternoon banner (${staff.filter(u => u.BirthDate).length} staff birthdays saved)`}
+              </small>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-secondary" id="dashPreviewBdayModal">🎁 Preview Surprise Wish</button>
+            <button type="button" class="btn btn-sm btn-primary" id="dashPreviewBdayBanner">🍰 Preview 3 PM Banner</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="dashOpenBirthdays">🎂 All Birthdays →</button>
+          </div>
+        </div>
+      `;
+      $('#view').appendChild(bdayCard);
+      $('#dashPreviewBdayModal').onclick = () => showBirthdaySurpriseModal(previewUser, true);
+      $('#dashPreviewBdayBanner').onclick = () => showBirthdayAfternoonBanner(previewUser, true);
+      $('#dashOpenBirthdays').onclick = () => go('birthdays');
+    } catch {}
+
+    // Super Admin: SMS Receipt Gateway API Configuration Card
+    try {
+      const smsCfg = await call('settings:getSms');
+      const smsCard = document.createElement('div');
+      smsCard.className = 'panel-card';
+      smsCard.style.marginTop = '16px';
+      smsCard.style.borderLeft = '4px solid #0ea5e9';
+      smsCard.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+          <div style="display:flex; align-items:center; gap:12px;">
+            <div style="width:42px; height:42px; border-radius:12px; background:linear-gradient(135deg,#0284c7,#06b6d4); color:#fff; display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;">📩</div>
+            <div>
+              <h3 style="margin:0; font-size:15.5px; font-weight:800;">SMS Receipt Gateway (API Details)</h3>
+              <small class="muted">Configure Sri Lankan SMS API (Notify.lk / Text.lk / Custom) to send digital bills to customer mobile numbers</small>
+            </div>
+          </div>
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:800; font-size:13px;">
+            <input type="checkbox" id="dashSmsEnabled" ${smsCfg.smsEnabled ? 'checked' : ''} style="width:18px; height:18px; accent-color:var(--brand);">
+            <span>${smsCfg.smsEnabled ? '🟢 Auto-SMS ON' : '⏸️ Auto-SMS OFF'}</span>
+          </label>
+        </div>
+
+        <form id="dashSmsApiForm" style="display:flex; flex-direction:column; gap:10px;">
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
+            <div>
+              <label class="form-label" style="font-size:11.5px; font-weight:700;">SMS Provider</label>
+              <select id="dashSmsProvider" style="width:100%;">
+                <option value="notify.lk" ${smsCfg.smsProvider === 'notify.lk' ? 'selected' : ''}>Notify.lk (Sri Lanka)</option>
+                <option value="text.lk" ${smsCfg.smsProvider === 'text.lk' ? 'selected' : ''}>Text.lk (Sri Lanka)</option>
+                <option value="custom" ${smsCfg.smsProvider === 'custom' ? 'selected' : ''}>Custom HTTP API</option>
+              </select>
+            </div>
+            <div id="dashSmsUserWrap" class="${smsCfg.smsProvider === 'text.lk' ? 'hide' : ''}">
+              <label class="form-label" style="font-size:11.5px; font-weight:700;">User ID ${smsCfg.smsProvider === 'notify.lk' ? '*' : '(Optional)'}</label>
+              <input id="dashSmsUserId" type="text" value="${esc(smsCfg.smsUserId || '')}" placeholder="e.g. 12345">
+            </div>
+            <div>
+              <label class="form-label" style="font-size:11.5px; font-weight:700;">API Key / Bearer Token *</label>
+              <input id="dashSmsApiKey" type="password" value="${esc(smsCfg.smsApiKey || '')}" placeholder="Enter API Key">
+            </div>
+            <div>
+              <label class="form-label" style="font-size:11.5px; font-weight:700;">Sender ID</label>
+              <input id="dashSmsSenderId" type="text" value="${esc(smsCfg.smsSenderId || 'NotifyDEMO')}" placeholder="e.g. NotifyDEMO / AMECTAR">
+            </div>
+          </div>
+
+          <div id="dashSmsCustomWrap" class="${smsCfg.smsProvider === 'custom' ? '' : 'hide'}">
+            <label class="form-label" style="font-size:11.5px; font-weight:700;">Custom SMS Endpoint URL</label>
+            <input id="dashSmsCustomUrl" type="text" value="${esc(smsCfg.smsCustomUrl || '')}" placeholder="https://api.example.com/sms/send">
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:4px;">
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <input id="dashSmsTestPhone" type="text" placeholder="Test phone: 0771234567" style="width:190px;">
+              <button type="button" class="btn btn-sm btn-secondary" id="btnDashTestSms">📤 Send Test SMS</button>
+            </div>
+            <button type="submit" class="btn btn-sm btn-primary" id="btnDashSaveSms">💾 Save API Details</button>
+          </div>
+        </form>
+      `;
+      $('#view').appendChild(smsCard);
+
+      const provSel = $('#dashSmsProvider');
+      provSel.onchange = () => {
+        const p = provSel.value;
+        $('#dashSmsUserWrap').classList.toggle('hide', p === 'text.lk');
+        $('#dashSmsCustomWrap').classList.toggle('hide', p !== 'custom');
+      };
+
+      $('#dashSmsApiForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const btn = $('#btnDashSaveSms');
+        try {
+          btn.disabled = true;
+          await call('settings:saveSms', {
+            smsEnabled: $('#dashSmsEnabled').checked,
+            smsProvider: $('#dashSmsProvider').value,
+            smsUserId: $('#dashSmsUserId').value.trim(),
+            smsApiKey: $('#dashSmsApiKey').value.trim(),
+            smsSenderId: $('#dashSmsSenderId').value.trim(),
+            smsCustomUrl: $('#dashSmsCustomUrl').value.trim()
+          });
+          toast('✅ SMS Gateway API details saved!');
+          vDashboard();
+        } catch (err) {
+          toast(err.message, 1);
+          btn.disabled = false;
+        }
+      };
+
+      $('#btnDashTestSms').onclick = async () => {
+        const ph = $('#dashSmsTestPhone').value.trim();
+        if (!ph) return toast('Enter a mobile number to test SMS', 1);
+        const btn = $('#btnDashTestSms');
+        try {
+          btn.disabled = true;
+          btn.textContent = '⏳ Sending…';
+          // Save current form values first so test uses latest inputs
+          await call('settings:saveSms', {
+            smsEnabled: $('#dashSmsEnabled').checked,
+            smsProvider: $('#dashSmsProvider').value,
+            smsUserId: $('#dashSmsUserId').value.trim(),
+            smsApiKey: $('#dashSmsApiKey').value.trim(),
+            smsSenderId: $('#dashSmsSenderId').value.trim(),
+            smsCustomUrl: $('#dashSmsCustomUrl').value.trim()
+          });
+          await call('sms:test', { phone: ph });
+          toast(`✅ Test SMS sent to ${ph}!`);
+        } catch (err) {
+          toast(err.message, 1);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '📤 Send Test SMS';
+        }
+      };
+    } catch {}
+  }
 }
 

@@ -674,9 +674,10 @@ const itemForm = (it = {}) => {
    CATEGORY MANAGEMENT MODAL (CREATE, RENAME, CUSTOM ICONS & DELETE)
    ========================================================================== */
 const DEFAULT_CATEGORY_EMOJIS = [
-  '✏️', '📚', '🧸', '🖨️', '🛡️', '⌨️', '📁', '🎁',
-  '🎨', '📐', '🎒', '🔖', '🧩', '📦', '🏷️', '✂️',
-  '📋', '💼', '📌', '📖', '🗞️', '💡', '🌟', '🛒'
+  '📚', '✏️', '📁', '🖨️', '📑', '⌨️', '📱', '🎨',
+  '🧸', '🌟', '🎁', '🛡️', '📐', '🎒', '🔖', '🧩',
+  '📦', '🏷️', '✂️', '📋', '💼', '📌', '📖', '🗞️',
+  '💡', '🛒', '🖊️', '📏', '🗂️', '🧾'
 ];
 
 async function showManageCategoriesModal(onCategoriesChanged) {
@@ -785,10 +786,12 @@ async function showManageCategoriesModal(onCategoriesChanged) {
     tableContainer.innerHTML = `
       <table style="width:100%; border-collapse:collapse; font-size:13px;">
         <tbody>
-          ${categoriesList.map(cat => `
+          ${categoriesList.map(cat => {
+            const safeIcon = (cat.Icon && !String(cat.Icon).includes('?')) ? cat.Icon : catIcon(cat.Name);
+            return `
             <tr style="border-bottom:1px solid var(--border-card);">
               <td style="padding:10px 14px; width:44px; text-align:center;">
-                <span style="font-size:22px; display:inline-block; line-height:1;">${esc(cat.Icon || '📦')}</span>
+                <span style="font-size:22px; display:inline-block; line-height:1;">${esc(safeIcon)}</span>
               </td>
               <td style="padding:10px 10px;">
                 <b style="font-size:13.5px;">${esc(cat.Name)}</b>
@@ -797,7 +800,7 @@ async function showManageCategoriesModal(onCategoriesChanged) {
                 </div>
               </td>
               <td style="padding:10px 14px; text-align:right; white-space:nowrap;">
-                <button type="button" class="btn btn-sm btn-ghost" data-cat-edit="${cat.Id}" data-cat-name="${esc(cat.Name)}" data-cat-icon="${esc(cat.Icon || '📦')}" style="padding:4px 10px; margin-right:4px;">
+                <button type="button" class="btn btn-sm btn-ghost" data-cat-edit="${cat.Id}" data-cat-name="${esc(cat.Name)}" data-cat-icon="${esc(safeIcon)}" style="padding:4px 10px; margin-right:4px;">
                   ✏️ Edit
                 </button>
                 <button type="button" class="btn btn-sm btn-ghost" data-cat-del="${cat.Id}" data-cat-name="${esc(cat.Name)}" data-cat-count="${cat.ItemCount || 0}" style="color:var(--bad); padding:4px 10px;">
@@ -805,7 +808,8 @@ async function showManageCategoriesModal(onCategoriesChanged) {
                 </button>
               </td>
             </tr>
-          `).join('')}
+          `;
+          }).join('')}
         </tbody>
       </table>
     `;

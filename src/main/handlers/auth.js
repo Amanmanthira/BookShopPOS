@@ -4,6 +4,7 @@ const ctx = require("../context");
 const { C, M, A, ALL, MA, ADMIN, r2 } = require("../config");
 const { getSettings, setSetting, ymd, recordPayment } = require("../db");
 const { handle, setSubStatusProvider } = require("../ipc");
+const { sendSms } = require("../sms");
 
 async function subStatus() {
   const s = await getSettings();
@@ -85,11 +86,19 @@ handle('auth:login', null, async ({ username, password }) => {
   const u = (await ctx.pool.request().input('u', sql.NVarChar, username || '')
     .query('SELECT * FROM Users WHERE Username=@u AND Active=1')).recordset[0];
   if (!u || !bcrypt.compareSync(password || '', u.PasswordHash)) throw new Error('Invalid username or password');
-  ctx.session = { id: u.Id, username: u.Username, fullName: u.FullName, role: u.Role, permissions: u.Permissions || null };
+  ctx.session = {
+    id: u.Id,
+    username: u.Username,
+    fullName: u.FullName,
+    role: u.Role,
+    permissions: u.Permissions || null,
+    birthDate: u.BirthDate ? (u.BirthDate instanceof Date ? u.BirthDate.toISOString().slice(0, 10) : String(u.BirthDate).slice(0, 10)) : null,
+    gender: u.Gender || null
+  };
   return ctx.session;
 });
 handle('auth:changePassword', null, async ({ currentPassword, newPassword }) => {
-  if (!session) throw new Error('Not logged in');
+  if (!ctx.session) throw new Error('Not logged in');
   if (!newPassword || newPassword.trim().length < 6) throw new Error('New password must be at least 6 characters');
   const u = (await ctx.pool.request().input('id', sql.Int, ctx.session.id).query('SELECT * FROM Users WHERE Id=@id AND Active=1')).recordset[0];
   if (!u) throw new Error('User not found');
@@ -360,28 +369,66 @@ handle('settings:saveReceipt', MA, async (settings = {}) => {
   return true;
 });
 
+/* ---------- SMS Gateway API Settings (Super Admin Only) ---------- */
+handle('settings:getSms', ADMIN, async () => {
+  const s = await getSettings();
+  return {
+    smsEnabled: s.smsEnabled === '1',
+    smsProvider: s.smsProvider || 'notify.lk',
+    smsUserId: s.smsUserId || '',
+    smsApiKey: s.smsApiKey || '',
+    smsSenderId: s.smsSenderId || 'NotifyDEMO',
+    smsCustomUrl: s.smsCustomUrl || ''
+  };
+});
 
-handle('users:list', ADMIN, async () => (await ctx.pool.request().query('SELECT Id,Username,FullName,Role,Active,Permissions FROM Users ORDER BY Id')).recordset);
-handle('users:save', ADMIN, async ({ id, username, fullName, password, role, active, permissions }) => {
+handle('settings:saveSms', ADMIN, async (cfg = {}) => {
+  await setSetting('smsEnabled', cfg.smsEnabled ? '1' : '0');
+  await setSetting('smsProvider', (cfg.smsProvider || 'notify.lk').trim());
+  await setSetting('smsUserId', (cfg.smsUserId || '').trim());
+  await setSetting('smsApiKey', (cfg.smsApiKey || '').trim());
+  await setSetting('smsSenderId', (cfg.smsSenderId || 'NotifyDEMO').trim());
+  await setSetting('smsCustomUrl', (cfg.smsCustomUrl || '').trim());
+  return true;
+});
+
+handle('sms:test', ADMIN, async ({ phone }) => {
+  if (!phone || !phone.trim()) throw new Error('Enter a test mobile number (e.g. 0771234567)');
+  const s = await getSettings();
+  const shop = s.shopName || 'Amectar Bookshop';
+  return await sendSms(phone.trim(), `${shop}: Test SMS from BookShop POS! Your SMS Gateway API is working.`, {
+    ...s,
+    smsEnabled: '1'
+  });
+});
+
+
+handle('users:list', ADMIN, async () => (await ctx.pool.request().query('SELECT Id,Username,FullName,Role,Active,Permissions,BirthDate,Gender FROM Users ORDER BY Id')).recordset);
+handle('users:birthdays', MA, async () => (await ctx.pool.request().query('SELECT Id,Username,FullName,Role,Active,BirthDate,Gender FROM Users WHERE Active=1 ORDER BY FullName')).recordset);
+handle('users:save', ADMIN, async ({ id, username, fullName, password, role, active, permissions, birthDate, gender }) => {
   if (![C, M, A].includes(role)) throw new Error('Invalid role');
   if (!username?.trim() || !fullName?.trim()) throw new Error('Username and name are required');
   if (id === ctx.session.id && (role !== A || !active)) throw new Error('You cannot demote or disable yourself');
+  const bday = birthDate && String(birthDate).trim() ? String(birthDate).trim().slice(0, 10) : null;
+  const gndr = (gender && ['Boy', 'Girl', 'Neutral'].includes(gender)) ? gender : null;
   const rq = ctx.pool.request().input('u', sql.NVarChar, username.trim()).input('n', sql.NVarChar, fullName.trim())
     .input('r', sql.NVarChar, role).input('a', sql.Bit, active ? 1 : 0)
-    .input('perm', sql.NVarChar, permissions !== undefined ? permissions : null);
+    .input('perm', sql.NVarChar, permissions !== undefined ? permissions : null)
+    .input('bday', sql.Date, bday)
+    .input('gndr', sql.NVarChar(16), gndr);
   if (id) {
     rq.input('id', sql.Int, id);
     if (password && password.trim()) {
       if (password.trim().length < 6) throw new Error('Password must be at least 6 characters');
       rq.input('h', sql.NVarChar, bcrypt.hashSync(password.trim(), 10));
-      await rq.query('UPDATE Users SET Username=@u,FullName=@n,Role=@r,Active=@a,PasswordHash=@h,Permissions=@perm WHERE Id=@id');
+      await rq.query('UPDATE Users SET Username=@u,FullName=@n,Role=@r,Active=@a,PasswordHash=@h,Permissions=@perm,BirthDate=@bday,Gender=@gndr WHERE Id=@id');
     } else {
-      await rq.query('UPDATE Users SET Username=@u,FullName=@n,Role=@r,Active=@a,Permissions=@perm WHERE Id=@id');
+      await rq.query('UPDATE Users SET Username=@u,FullName=@n,Role=@r,Active=@a,Permissions=@perm,BirthDate=@bday,Gender=@gndr WHERE Id=@id');
     }
   } else {
     if (!password || password.trim().length < 6) throw new Error('Password must be at least 6 characters');
     rq.input('h', sql.NVarChar, bcrypt.hashSync(password.trim(), 10));
-    await rq.query('INSERT INTO Users(Username,FullName,PasswordHash,Role,Active,Permissions) VALUES(@u,@n,@h,@r,@a,@perm)');
+    await rq.query('INSERT INTO Users(Username,FullName,PasswordHash,Role,Active,Permissions,BirthDate,Gender) VALUES(@u,@n,@h,@r,@a,@perm,@bday,@gndr)');
   }
   return true;
 });

@@ -19,15 +19,19 @@ const catIcon = c => {
   if (!c) return '📦';
   if (Array.isArray(categoriesList) && categoriesList.length) {
     const found = categoriesList.find(cat => cat.Name && cat.Name.toLowerCase() === String(c).toLowerCase());
-    if (found && found.Icon) return found.Icon;
+    if (found && found.Icon && !String(found.Icon).includes('?')) return found.Icon;
   }
   const l = String(c).toLowerCase();
-  if (l.includes('stationery') || l.includes('pen') || l.includes('pencil') || l.includes('office') || l.includes('paper')) return '✏️';
   if (l.includes('book') || l.includes('novel') || l.includes('past paper') || l.includes('education')) return '📚';
-  if (l.includes('toy') || l.includes('keytag') || l.includes('gift')) return '🎁';
+  if (l.includes('paper') || l.includes('file')) return '📁';
+  if (l.includes('stationery') || l.includes('pen') || l.includes('pencil') || l.includes('office')) return '✏️';
+  if (l.includes('gift') || l.includes('art')) return '🎨';
+  if (l.includes('toy') || l.includes('keytag')) return '🧸';
   if (l.includes('photo') || l.includes('copy') || l.includes('print')) return '🖨️';
-  if (l.includes('laminat') || l.includes('bind')) return '🛡️';
-  if (l.includes('typ') || l.includes('doc') || l.includes('cv') || l.includes('scan') || l.includes('sting')) return '⌨️';
+  if (l.includes('laminat') || l.includes('bind')) return '📑';
+  if (l.includes('reload') || l.includes('mobile') || l.includes('bill')) return '📱';
+  if (l.includes('typ') || l.includes('doc') || l.includes('cv') || l.includes('scan') || l.includes('service')) return '⌨️';
+  if (l.includes('general')) return '🌟';
   return '📦';
 };
 const C = 'Cashier', M = 'Store Manager', A = 'Super Admin';
@@ -42,6 +46,7 @@ const ICON = {
   reports: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
   receipts: '<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
   users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',
+  birthdays: '<path d="M20 21v-8a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8"/><path d="M4 16s.5-1 2-1 2.5 2 4 2 2.5-2 4-2 2.5 2 4 2 2-1 2-1"/><path d="M2 21h20"/><path d="M7 8v3M12 8v3M17 8v3"/><path d="M7 4h.01M12 4h.01M17 4h.01"/>',
   subs: '<rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/>',
   backup: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>'

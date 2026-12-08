@@ -23,6 +23,7 @@ const D = {
   reports: ['Reports', 'වාර්තා'],
   receipts: ['Receipt & Print', 'රිසිට්පත් සහ මුද්‍රණය'],
   users: ['Users', 'පරිශීලකයින්'],
+  birthdays: ['Birthdays', 'උපන්දින'],
   subs: ['Subscription', 'දායකත්වය'],
   backup: ['Database Backup', 'දත්ත සමුදාය බැකප්'],
   help: ['User Guide & Help', 'භාවිතා කිරීමේ උපදෙස්'],
